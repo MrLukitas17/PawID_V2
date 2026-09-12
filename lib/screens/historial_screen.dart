@@ -15,6 +15,8 @@ class HistorialScreen extends StatefulWidget {
   State<HistorialScreen> createState() => _HistorialScreenState();
 }
 
+// COMENTARIO DE PRUEBA
+
 class _HistorialScreenState extends State<HistorialScreen> {
   List<RegistroMedico> _registros = [];
   bool _loading = false;
