@@ -8,6 +8,7 @@ import 'qr_scanner_screen.dart';
 import 'historial_screen.dart';
 import 'login_screen.dart';
 import 'settings_screen.dart';
+import 'veterinarias_map_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   final String userName;
@@ -182,6 +183,17 @@ class _HomeScreenState extends State<HomeScreen> {
                                   builder: (_) => const QrScannerScreen()),
                             ),
                             color: const Color(0xFF6BB5A8),
+                          ),
+                          const SizedBox(height: 12),
+                          _navCard(
+                            icon: Icons.local_hospital_outlined,
+                            title: 'Veterinarias',
+                            subtitle: 'Encuentra veterinarias cercanas',
+                            onTap: () => Navigator.push(
+                              context,
+                              MaterialPageRoute(builder: (_) => const VeterinariasMapScreen()),
+                            ),
+                            color: const Color(0xFF3D8F82),
                           ),
                         ],
                       ),
