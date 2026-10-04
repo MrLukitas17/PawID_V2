@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import '../theme/app_theme.dart';
 import '../services/auth_service.dart';
+import '../widgets/google_button.dart';
+import 'google_password_screen.dart';
 import 'register_screen.dart';
 import 'home_screen.dart';
 import 'forgot_password_screen.dart';
@@ -27,6 +29,21 @@ class _LoginScreenState extends State<LoginScreen> {
     super.dispose();
   }
 
+  void _goHome(Map<String, dynamic> user) {
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(
+        builder: (_) => HomeScreen(
+          userName: user['nombre'] ?? 'Usuario',
+          userEmail: user['email'] ?? '',
+          userId: user['id'] ?? '',
+          userPhone: user['telefono'] ?? '',
+          userPhotoPath: user['foto_path'] ?? '',
+        ),
+      ),
+    );
+  }
+
   Future<void> _handleLogin() async {
     if (!_formKey.currentState!.validate()) return;
     FocusScope.of(context).unfocus();
@@ -49,18 +66,23 @@ class _LoginScreenState extends State<LoginScreen> {
       return;
     }
 
-    Navigator.pushReplacement(
-      context,
-      MaterialPageRoute(
-        builder: (_) => HomeScreen(
-          userName: user['nombre'] ?? 'Usuario',
-          userEmail: user['email'] ?? '',
-          userId: user['id'] ?? '',
-          userPhone: user['telefono'] ?? '',
-          userPhotoPath: user['foto_path'] ?? '',
-        ),
-      ),
-    );
+    _goHome(user);
+  }
+
+  Future<void> _handleGoogle() async {
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
+
+    final error = await GoogleAuthFlow.run(context);
+
+    if (!mounted) return;
+    setState(() {
+      _isLoading = false;
+      _errorMessage = error;
+    });
   }
 
   @override
@@ -274,6 +296,15 @@ class _LoginScreenState extends State<LoginScreen> {
                             ),
                           ),
                         ),
+
+                        // Botón Google
+                        if (!_isLoading) ...[
+                          const SizedBox(height: 12),
+                          GoogleSignInButton(
+                            text: 'INICIAR CON GOOGLE',
+                            onPressed: _handleGoogle,
+                          ),
+                        ],
 
                         const SizedBox(height: 16),
 

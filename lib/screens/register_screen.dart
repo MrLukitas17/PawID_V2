@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import '../services/auth_service.dart';
+import '../widgets/google_button.dart';
+import 'google_password_screen.dart';
 
 class RegisterScreen extends StatefulWidget {
   const RegisterScreen({super.key});
@@ -80,6 +82,19 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
     await Future.delayed(const Duration(milliseconds: 1500));
     if (mounted) Navigator.pop(context);
+  }
+
+  /// Registro / inicio de sesión con Google. Después de elegir la cuenta, la
+  /// app pide crear la contraseña (cuenta nueva) o verificarla (cuenta existente).
+  /// No exige el checkbox de términos: ese aviso es solo del registro manual.
+  Future<void> _handleGoogle() async {
+    FocusScope.of(context).unfocus();
+    setState(() { _isLoading = true; _errorMessage = null; });
+
+    final error = await GoogleAuthFlow.run(context);
+
+    if (!mounted) return;
+    setState(() { _isLoading = false; _errorMessage = error; });
   }
 
   void _showTermsDialog() {
@@ -287,6 +302,15 @@ class _RegisterScreenState extends State<RegisterScreen> {
                       color: const Color(0xFF007777),
                       onTap: _handleRegister,
                     ),
+
+                    // Botón Google
+                    if (!_isLoading) ...[
+                      const SizedBox(height: 12),
+                      GoogleSignInButton(
+                        text: 'REGISTRARME CON GOOGLE',
+                        onPressed: _handleGoogle,
+                      ),
+                    ],
                     const SizedBox(height: 12),
 
                     // Volver al inicio — verde claro
