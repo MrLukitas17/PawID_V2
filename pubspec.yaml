@@ -19,12 +19,6 @@ dependencies:
   # Hash de contraseñas
   crypto: ^3.0.3
 
-  # Inicio de sesión con Google
-  google_sign_in: ^7.2.0
-
-  # Almacenamiento local (respaldo en web y marca del acceso con Google)
-  shared_preferences: ^2.5.5
-
   # Selector de imagen
   image_picker: ^1.1.2
 
@@ -52,12 +46,6 @@ dependencies:
 
   # Formateo de fechas
   intl: ^0.20.2
-
-  # Mapa
-  flutter_map: ^7.0.2
-  latlong2: ^0.9.1
-  geolocator: ^13.0.1
-  http: ^1.2.2
 
 dev_dependencies:
   flutter_test:
