@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import '../theme/app_theme.dart';
 import '../services/auth_service.dart';
 import '../widgets/google_button.dart';
-import 'google_password_screen.dart';
 import 'register_screen.dart';
 import 'home_screen.dart';
 import 'forgot_password_screen.dart';
@@ -76,13 +75,19 @@ class _LoginScreenState extends State<LoginScreen> {
       _errorMessage = null;
     });
 
-    final error = await GoogleAuthFlow.run(context);
+    final result = await AuthService.loginWithGoogle();
 
     if (!mounted) return;
-    setState(() {
-      _isLoading = false;
-      _errorMessage = error;
-    });
+    setState(() => _isLoading = false);
+
+    if (result.error != null) {
+      setState(() => _errorMessage = result.error);
+      return;
+    }
+
+    if (result.user != null) {
+      _goHome(result.user!);
+    }
   }
 
   @override
@@ -103,7 +108,7 @@ class _LoginScreenState extends State<LoginScreen> {
               ),
             ),
 
-            // Card centrado - ahora con transparencia
+            // Card centrado con transparencia
             Center(
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -126,7 +131,6 @@ class _LoginScreenState extends State<LoginScreen> {
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-
                         // Título
                         const Text(
                           'Iniciar Sesión',
@@ -218,8 +222,9 @@ class _LoginScreenState extends State<LoginScreen> {
                             ),
                           ),
                           validator: (v) {
-                            if (v == null || v.isEmpty)
+                            if (v == null || v.isEmpty) {
                               return 'Ingresa tu contraseña';
+                            }
                             if (v.length < 6) return 'Mínimo 6 caracteres';
                             return null;
                           },
@@ -247,7 +252,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           ),
                         ),
 
-                        // Error
+                        // Mensaje de error
                         if (_errorMessage != null) ...[
                           const SizedBox(height: 12),
                           Container(
@@ -268,7 +273,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
                         const SizedBox(height: 24),
 
-                        // Botón iniciar sesión
+                        // Botón Iniciar Sesión Manual
                         _isLoading
                             ? const Center(
                             child: CircularProgressIndicator(
@@ -297,7 +302,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           ),
                         ),
 
-                        // Botón Google
+                        // Botón Iniciar con Google
                         if (!_isLoading) ...[
                           const SizedBox(height: 12),
                           GoogleSignInButton(
@@ -308,7 +313,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
                         const SizedBox(height: 16),
 
-                        // Link registro
+                        // Link Registro
                         Center(
                           child: GestureDetector(
                             onTap: () => Navigator.push(

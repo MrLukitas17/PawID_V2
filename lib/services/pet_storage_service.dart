@@ -1,8 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:path_provider/path_provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/pet.dart';
+import 'package:uuid/uuid.dart';
 import 'supabase_config.dart';
 
 class PetStorageService {
@@ -12,14 +14,62 @@ class PetStorageService {
   // Nombre del bucket creado en Supabase Storage (debe ser público)
   static const String _storageBucket = 'mascotas-fotos';
 
+  /// Genera el id (UUID) para una mascota nueva.
+  static String newPetId() => const Uuid().v4();
+
+  // ─── CONVERSIONES (app <-> base de datos) ────────────────────────────────
+
+  /// App: dd/MM/yyyy  ->  Base de datos (igual que la web): yyyy-MM-dd
+  static String _fechaParaNube(String fecha) {
+    final t = fecha.trim();
+    final m = RegExp(r'^(\d{2})/(\d{2})/(\d{4})$').firstMatch(t);
+    if (m != null) return '${m[3]}-${m[2]}-${m[1]}';
+    return t; // ya viene como yyyy-MM-dd, o vacío
+  }
+
+  /// Base de datos: yyyy-MM-dd  ->  App: dd/MM/yyyy.
+  /// Los datos antiguos que ya estén en dd/MM/yyyy se dejan igual.
+  static String _fechaParaApp(dynamic valor) {
+    final t = (valor ?? '').toString().trim();
+    final m = RegExp(r'^(\d{4})-(\d{2})-(\d{2})').firstMatch(t);
+    if (m != null) return '${m[3]}/${m[2]}/${m[1]}';
+    return t;
+  }
+
+  static double? _aDouble(dynamic v) {
+    if (v == null) return null;
+    if (v is num) return v.toDouble();
+    return double.tryParse(v.toString().replaceAll(',', '.'));
+  }
+
+  static String? _textoONull(dynamic v) {
+    final t = (v ?? '').toString().trim();
+    return t.isEmpty ? null : t;
+  }
+
+  static List<String> _fotosDesdeNube(dynamic v) {
+    if (v is List) {
+      return v
+          .map((e) => e.toString())
+          .where((u) => u.startsWith('http'))
+          .toList();
+    }
+    return const <String>[];
+  }
+
+  static bool _esUrl(String? s) => s != null && s.startsWith('http');
+
   // ─── STORAGE (fotos) ──────────────────────────────────────────────────────
 
   /// Sube una foto local al bucket de Supabase Storage y devuelve su URL pública.
   /// Si [localPath] ya es una URL (http/https), la devuelve sin volver a subir.
-  static Future<String?> uploadPetPhoto(String localPath, String petId) async {
+  /// Con [userId] usa la misma ruta que la web: usuario_id/marcaDeTiempo_idMascota.ext
+  static Future<String?> uploadPetPhoto(
+      String localPath,
+      String petId, {
+        String userId = '',
+      }) async {
     try {
-      // Si ya es una URL pública (ej. al editar una mascota que ya tenía foto
-      // subida y el usuario no cambió la imagen), no hay que volver a subirla.
       if (localPath.startsWith('http://') || localPath.startsWith('https://')) {
         return localPath;
       }
@@ -28,9 +78,11 @@ class PetStorageService {
       if (!await file.exists()) return null;
 
       final bytes = await file.readAsBytes();
-      final ext = localPath.split('.').last;
-      // Nombre único por mascota para poder sobreescribir si se cambia la foto
-      final storagePath = '$petId.$ext';
+      final ext = localPath.split('.').last.toLowerCase();
+      final carpeta = userId.isNotEmpty ? '$userId/' : '';
+      // La marca de tiempo evita que se vea la foto vieja por caché al cambiarla.
+      final storagePath =
+          '$carpeta${DateTime.now().millisecondsSinceEpoch}_$petId.$ext';
 
       await _client.storage.from(_storageBucket).uploadBinary(
         storagePath,
@@ -38,14 +90,9 @@ class PetStorageService {
         fileOptions: const FileOptions(upsert: true),
       );
 
-      final publicUrl =
-      _client.storage.from(_storageBucket).getPublicUrl(storagePath);
-      return publicUrl;
+      return _client.storage.from(_storageBucket).getPublicUrl(storagePath);
     } catch (e) {
-      // ignore: avoid_print
-      print('❌ Error al subir foto a Supabase Storage: $e');
-      // Si falla la subida (sin internet, etc.), devolvemos null y el caller
-      // decide si guarda la ruta local como fallback solo para el PDF nativo.
+      debugPrint('❌ Error al subir foto a Supabase Storage: $e');
       return null;
     }
   }
@@ -61,47 +108,64 @@ class PetStorageService {
           .eq('usuario_id', userId)
           .order('created_at', ascending: false);
 
-      return (data as List).map((m) => Pet(
-        id: m['id'],
-        name: m['nombre'],
-        species: m['especie'],
-        breed: m['raza'],
-        birthDate: m['fecha_nacimiento'] ?? '',
-        ownerName: m['dueno_nombre'],
-        ownerPhone: m['dueno_telefono'],
-        ownerEmail: '',
-        photoPath: m['foto_path']?.isNotEmpty == true ? m['foto_path'] : null,
-      )).toList();
+      return (data as List).map((m) {
+        final fotos = _fotosDesdeNube(m['fotos']);
+        final fotoPath = _textoONull(m['foto_path']);
+        return Pet(
+          id: m['id'],
+          name: m['nombre'],
+          species: m['especie'],
+          breed: m['raza'],
+          birthDate: _fechaParaApp(m['fecha_nacimiento']),
+          ownerName: m['dueno_nombre'],
+          ownerPhone: m['dueno_telefono'],
+          ownerEmail: '',
+          // Si por algún motivo foto_path está vacío, usa la primera de `fotos`.
+          photoPath: fotoPath ?? (fotos.isNotEmpty ? fotos.first : null),
+          weightKg: _aDouble(m['peso_kg']),
+          vaccines: _textoONull(m['vacunas']),
+          description: _textoONull(m['descripcion']),
+          fotos: fotos,
+        );
+      }).toList();
     } catch (e) {
+      debugPrint('⚠️ No se pudieron cargar las mascotas de la nube: $e');
       return loadPetsLocal();
     }
   }
 
-  /// Agrega mascota en Supabase
+  /// Datos comunes de la mascota para enviar a Supabase.
+  static Map<String, dynamic> _datosNube(Pet pet) => {
+    'nombre': pet.name,
+    'especie': pet.species,
+    'raza': pet.breed,
+    'fecha_nacimiento': _fechaParaNube(pet.birthDate),
+    'dueno_nombre': pet.ownerName,
+    'dueno_telefono': pet.ownerPhone,
+    // Nunca se guarda una ruta local del teléfono en la nube.
+    'foto_path': _esUrl(pet.photoPath) ? pet.photoPath! : '',
+    'peso_kg': pet.weightKg,
+    'vacunas': pet.vaccines,
+    'descripcion': pet.description,
+  };
+
+  /// Agrega mascota en Supabase.
   static Future<void> addPetToCloud(Pet pet, String userId) async {
     await _client.from('mascotas').insert({
       'id': pet.id,
       'usuario_id': userId,
-      'nombre': pet.name,
-      'especie': pet.species,
-      'raza': pet.breed,
-      'fecha_nacimiento': pet.birthDate,
-      'dueno_nombre': pet.ownerName,
-      'dueno_telefono': pet.ownerPhone,
-      'foto_path': pet.photoPath ?? '',
+      ..._datosNube(pet),
+      'fotos': pet.fotos,
     });
   }
 
   /// Actualiza mascota en Supabase
   static Future<void> updatePetInCloud(Pet pet) async {
     await _client.from('mascotas').update({
-      'nombre': pet.name,
-      'especie': pet.species,
-      'raza': pet.breed,
-      'fecha_nacimiento': pet.birthDate,
-      'dueno_nombre': pet.ownerName,
-      'dueno_telefono': pet.ownerPhone,
-      'foto_path': pet.photoPath ?? '',
+      ..._datosNube(pet),
+      // Si no hay fotos cargadas no se toca la columna, para no borrar las
+      // que se hayan subido desde la web.
+      if (pet.fotos.isNotEmpty) 'fotos': pet.fotos,
     }).eq('id', pet.id);
   }
 

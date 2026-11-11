@@ -1,27 +1,30 @@
-import 'package:crypto/crypto.dart';
 import 'dart:convert';
+import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:google_sign_in/google_sign_in.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'supabase_config.dart';
+
+/// Resultado del acceso con Google de forma 100% nativa y directa.
+typedef GoogleAuthResult = ({
+Map<String, dynamic>? user,
+String? error,
+});
 
 class AuthService {
   static final _client = SupabaseConfig.client;
 
-  // Cuentas separadas: el mismo correo puede existir dos veces, una con
-  // proveedor 'email' (registro manual) y otra con proveedor 'google'. Cada
-  // una es una cuenta independiente, con sus propias mascotas y datos.
+  // ─── HASH DE CONTRASEÑA ──────────────────────────────────────────────────
 
-  // Marca que se guarda en la columna password mientras una cuenta creada con
-  // Google todavía no ha elegido su contraseña. Nunca coincide con un hash.
-  static const String _googlePending = 'GOOGLE';
-
-  // Hash de contraseña simple
   static String _hashPassword(String password) {
     final bytes = utf8.encode(password);
     return sha256.convert(bytes).toString();
   }
 
-  /// Registra un nuevo usuario
+  // ─── CORREO Y CONTRASEÑA (MANUAL) ───────────────────────────────────────
+
+  /// Registra un nuevo usuario de forma manual (correo y contraseña)
   static Future<String?> register({
     required String nombre,
     required String email,
@@ -54,7 +57,7 @@ class AuthService {
     }
   }
 
-  /// Inicia sesión — ahora retorna también telefono y foto_path
+  /// Inicia sesión de forma manual
   static Future<Map<String, dynamic>?> login({
     required String email,
     required String password,
@@ -74,24 +77,24 @@ class AuthService {
     }
   }
 
-  // ─── GOOGLE ───────────────────────────────────────────────────────────────
+  // ─── GOOGLE (AUTENTICACIÓN NATIVA RÁPIDA Y DIRECTA) ─────────────────────
 
   static bool _googleInitialized = false;
+  static const String _webPendingKey = 'pawid_google_web_pending';
 
-  /// Paso 1 del acceso con Google: el usuario elige su cuenta y Supabase
-  /// valida el token. Busca o crea la fila en la tabla usuarios.
-  ///
-  /// - needsPassword = true  → cuenta nueva (o sin contraseña todavía):
-  ///   hay que pedirle que cree su contraseña.
-  /// - needsPassword = false → la cuenta ya tiene contraseña: hay que
-  ///   pedírsela para verificar.
-  /// - Si el usuario cancela, user y error vienen null.
-  static Future<
-      ({
-      Map<String, dynamic>? user,
-      String? error,
-      bool needsPassword,
-      })> loginWithGoogle() async {
+  /// Inicia sesión o registra al usuario desplegando las cuentas nativas
+  /// de Google del dispositivo y verificándolas mediante los servidores de Google y Supabase.
+  static Future<GoogleAuthResult> loginWithGoogle() async {
+    if (kIsWeb) {
+      try {
+        await _startGoogleWeb();
+        return (user: null, error: null);
+      } catch (e) {
+        await _setWebPending(false);
+        return (user: null, error: 'Error con Google: $e');
+      }
+    }
+
     try {
       if (!_googleInitialized) {
         await GoogleSignIn.instance.initialize(
@@ -100,15 +103,18 @@ class AuthService {
         _googleInitialized = true;
       }
 
-      // 1. Selector de cuentas de Google
+      // Forzamos el cierre de la sesión en la instancia local para que
+      // siempre despliegue el selector nativo de cuentas del teléfono.
+      try {
+        await GoogleSignIn.instance.signOut();
+      } catch (_) {}
+
+      // Muestra la hoja del sistema Android/iOS con la seguridad nativa de Google
       final googleUser = await GoogleSignIn.instance.authenticate();
       final idToken = googleUser.authentication.idToken;
+
       if (idToken == null) {
-        return (
-        user: null,
-        error: 'Google no entregó el token de identidad.',
-        needsPassword: false
-        );
+        return (user: null, error: 'Google no entregó el token de identidad.');
       }
 
       const scopes = ['email', 'profile'];
@@ -116,7 +122,7 @@ class AuthService {
           await googleUser.authorizationClient.authorizationForScopes(scopes) ??
               await googleUser.authorizationClient.authorizeScopes(scopes);
 
-      // 2. Supabase valida el token de Google en su servidor
+      // Valida la identidad del usuario en Supabase con el ID Token
       final res = await _client.auth.signInWithIdToken(
         provider: OAuthProvider.google,
         idToken: idToken,
@@ -124,132 +130,158 @@ class AuthService {
       );
 
       final email = (res.user?.email ?? googleUser.email).toLowerCase().trim();
-      if (email.isEmpty) {
+
+      // Crea la cuenta automáticamente (si es nueva) o inicia sesión de inmediato
+      return _findOrCreateGoogleUser(
+        email: email,
+        nombre: googleUser.displayName ?? '',
+        foto: googleUser.photoUrl ?? '',
+      );
+    } on GoogleSignInException catch (e) {
+      if (e.code == GoogleSignInExceptionCode.canceled) {
+        return (user: null, error: null);
+      }
+      return (user: null, error: 'Error con Google: ${e.description ?? e.code}');
+    } catch (e) {
+      return (user: null, error: 'Error con Google: $e');
+    }
+  }
+
+  // ─── COMPATIBILIDAD WEB ──────────────────────────────────────────────────
+
+  static Future<GoogleAuthResult> completeGoogleWebSignIn() async {
+    await _setWebPending(false);
+
+    try {
+      final session = await _waitForSession();
+      if (session == null) {
         return (
         user: null,
-        error: 'No se pudo obtener el correo de Google.',
-        needsPassword: false
+        error: 'No se pudo completar el inicio de sesión con Google.'
         );
       }
 
-      // 3. Si ya existe en la tabla usuarios, usa esa cuenta
-      final existing = await _client
-          .from('usuarios')
-          .select('id, nombre, email, telefono, foto_path')
-          .eq('email', email)
-          .eq('proveedor', 'google')
-          .maybeSingle();
+      final u = session.user;
+      final meta = u.userMetadata ?? <String, dynamic>{};
+      final email = (u.email ?? '').toLowerCase().trim();
+      final nombre = (meta['full_name'] ?? meta['name'] ?? '').toString();
+      final foto = (meta['avatar_url'] ?? meta['picture'] ?? '').toString();
 
-      if (existing != null) {
-        // ¿Todavía no eligió contraseña? (sin traer el hash al teléfono)
-        final pending = await _client
-            .from('usuarios')
-            .select('id')
-            .eq('id', existing['id'])
-            .eq('password', _googlePending)
-            .maybeSingle();
-        return (user: existing, error: null, needsPassword: pending != null);
-      }
-
-      // 4. Si no existe, la crea con todos los datos que entrega Google.
-      final nombre = (googleUser.displayName ?? '').trim().isNotEmpty
-          ? googleUser.displayName!.trim()
-          : email.split('@').first;
-
-      final created = await _client
-          .from('usuarios')
-          .insert({
-        'nombre': nombre,
-        'email': email,
-        'password': _googlePending,
-        'telefono': '',
-        'foto_path': '',
-        'proveedor': 'google',
-        'foto_google': googleUser.photoUrl ?? '',
-      })
-          .select('id, nombre, email, telefono, foto_path')
-          .single();
-      return (user: created, error: null, needsPassword: true);
-    } on GoogleSignInException catch (e) {
-      if (e.code == GoogleSignInExceptionCode.canceled) {
-        return (user: null, error: null, needsPassword: false);
-      }
-      return (
-      user: null,
-      error: 'Error con Google: ${e.description ?? e.code}',
-      needsPassword: false
-      );
+      return _findOrCreateGoogleUser(email: email, nombre: nombre, foto: foto);
     } catch (e) {
-      return (user: null, error: 'Error con Google: $e', needsPassword: false);
+      return (user: null, error: 'Error con Google: $e');
     }
   }
 
-  /// Guarda la contraseña (con hash) de una cuenta de Google que todavía no
-  /// tiene una. Solo funciona si la cuenta sigue marcada como pendiente, así
-  /// no se puede pisar la contraseña de una cuenta que ya la tiene.
-  /// Devuelve null si todo salió bien, o un mensaje de error.
-  static Future<String?> setGooglePassword({
-    required String userId,
-    required String password,
-    required String nombre,
-    String telefono = '',
-  }) async {
+  static Future<bool> hasPendingGoogleWebSignIn() async {
+    if (!kIsWeb) return false;
     try {
-      final cambios = <String, dynamic>{
-        'password': _hashPassword(password),
-        'nombre': nombre.trim(),
-      };
-      if (telefono.trim().isNotEmpty) {
-        cambios['telefono'] = telefono.trim();
-      }
-
-      final filas = await _client
-          .from('usuarios')
-          .update(cambios)
-          .eq('id', userId)
-          .eq('password', _googlePending)
-          .select('id');
-
-      if ((filas as List).isEmpty) {
-        return 'Esta cuenta ya tiene una contraseña. Cierra e inicia sesión de nuevo.';
-      }
-      return null;
-    } catch (e) {
-      return 'No se pudo guardar la contraseña: $e';
-    }
-  }
-
-  /// Comprueba la contraseña de un usuario sin traer el hash al teléfono.
-  static Future<bool> verifyPassword({
-    required String userId,
-    required String password,
-  }) async {
-    try {
-      final r = await _client
-          .from('usuarios')
-          .select('id')
-          .eq('id', userId)
-          .eq('password', _hashPassword(password))
-          .maybeSingle();
-      return r != null;
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getBool(_webPendingKey) ?? false;
     } catch (_) {
       return false;
     }
   }
 
-  /// Cierra la sesión de Google (para que vuelva a aparecer el selector de
-  /// cuentas) y la sesión de Supabase.
-  static Future<void> signOutGoogle() async {
+  static Future<void> _setWebPending(bool value) async {
     try {
-      await GoogleSignIn.instance.signOut();
+      final prefs = await SharedPreferences.getInstance();
+      if (value) {
+        await prefs.setBool(_webPendingKey, true);
+      } else {
+        await prefs.remove(_webPendingKey);
+      }
     } catch (_) {}
+  }
+
+  static Future<void> _startGoogleWeb() async {
+    await _setWebPending(true);
+
+    final u = Uri.base;
+    final redirect = Uri(
+      scheme: u.scheme,
+      host: u.host,
+      port: u.hasPort ? u.port : null,
+      path: u.path,
+    ).toString();
+
+    await _client.auth.signInWithOAuth(
+      OAuthProvider.google,
+      redirectTo: redirect,
+      queryParams: const {'prompt': 'select_account'},
+    );
+  }
+
+  static Future<Session?> _waitForSession({
+    Duration timeout = const Duration(seconds: 10),
+  }) async {
+    final current = _client.auth.currentSession;
+    if (current != null) return current;
+    try {
+      final event = await _client.auth.onAuthStateChange
+          .firstWhere((e) => e.session != null)
+          .timeout(timeout);
+      return event.session;
+    } catch (_) {
+      return _client.auth.currentSession;
+    }
+  }
+
+  // ─── BASE DE DATOS Y USUARIOS ───────────────────────────────────────────
+
+  static Future<GoogleAuthResult> _findOrCreateGoogleUser({
+    required String email,
+    required String nombre,
+    required String foto,
+  }) async {
+    if (email.isEmpty) {
+      return (user: null, error: 'No se pudo obtener el correo de Google.');
+    }
+
+    final existing = await _client
+        .from('usuarios')
+        .select('id, nombre, email, telefono, foto_path')
+        .eq('email', email)
+        .eq('proveedor', 'google')
+        .maybeSingle();
+
+    if (existing != null) {
+      return (user: existing, error: null);
+    }
+
+    final nombreFinal =
+    nombre.trim().isNotEmpty ? nombre.trim() : email.split('@').first;
+
+    final created = await _client
+        .from('usuarios')
+        .insert({
+      'nombre': nombreFinal,
+      'email': email,
+      'password': '',
+      'telefono': '',
+      'foto_path': '',
+      'proveedor': 'google',
+      'foto_google': foto,
+    })
+        .select('id, nombre, email, telefono, foto_path')
+        .single();
+
+    return (user: created, error: null);
+  }
+
+  static Future<void> signOutGoogle() async {
+    if (!kIsWeb) {
+      try {
+        await GoogleSignIn.instance.signOut();
+      } catch (_) {}
+    }
     try {
       await _client.auth.signOut();
     } catch (_) {}
   }
 
-  /// Verifica si un email ya existe como cuenta MANUAL (correo y contraseña).
-  /// Una cuenta de Google con el mismo correo es independiente.
+  // ─── PERFIL Y UTILIDADES ────────────────────────────────────────────────
+
   static Future<bool> emailExists(String email) async {
     try {
       final result = await _client
@@ -264,7 +296,6 @@ class AuthService {
     }
   }
 
-  /// Carga el perfil actualizado del usuario
   static Future<Map<String, dynamic>?> loadProfile(String userId) async {
     try {
       final result = await _client
@@ -278,7 +309,6 @@ class AuthService {
     }
   }
 
-  /// Busca una cuenta MANUAL por email (para recuperar contraseña)
   static Future<Map<String, dynamic>?> findUserByEmail(String email) async {
     try {
       final result = await _client
@@ -293,7 +323,6 @@ class AuthService {
     }
   }
 
-  /// Cambia la contraseña del usuario
   static Future<void> changePassword({
     required String userId,
     required String newPassword,
@@ -303,7 +332,6 @@ class AuthService {
     }).eq('id', userId);
   }
 
-  /// Actualiza el perfil del usuario (nombre, teléfono, foto)
   static Future<void> updateProfile({
     required String userId,
     required String nombre,

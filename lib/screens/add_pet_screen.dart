@@ -30,18 +30,32 @@ class _AddPetScreenState extends State<AddPetScreen> {
   final _nameController = TextEditingController();
   final _breedController = TextEditingController();
   final _birthDateController = TextEditingController();
+  final _weightController = TextEditingController();
+  final _descriptionController = TextEditingController();
   final _ownerNameController = TextEditingController();
   final _ownerPhoneController = TextEditingController();
 
   String _selectedSpecies = 'Perro';
+  String _selectedVaccines = Pet.vaccinesUnknown;
   String? _photoPath;
   bool _isSaving = false;
 
-  final List<String> _species = [
-    'Perro', 'Gato', 'Aves', 'Roedores', 'Reptiles', 'Peces', 'Otro'
-  ];
+  // Copia de las especies de la web; si una mascota tiene una especie antigua
+  // que no está en la lista, se agrega para que el selector no falle.
+  late final List<String> _species = List<String>.of(Pet.speciesOptions);
+
+  // Especies que existían antes en la app y su equivalente actual.
+  static const Map<String, String> _legacySpecies = {
+    'Aves': 'Ave',
+    'Reptiles': 'Reptil',
+    'Peces': 'Pez',
+    'Roedores': 'Otro',
+  };
 
   bool get _isEditing => widget.pet != null;
+
+  bool _isUrl(String path) =>
+      path.startsWith('http://') || path.startsWith('https://');
 
   @override
   void initState() {
@@ -51,10 +65,19 @@ class _AddPetScreenState extends State<AddPetScreen> {
       _nameController.text = p.name;
       _breedController.text = p.breed;
       _birthDateController.text = p.birthDate;
+      _weightController.text = p.weightInput;
+      _descriptionController.text = p.description ?? '';
       _ownerNameController.text = p.ownerName;
       _ownerPhoneController.text = p.ownerPhone;
-      _selectedSpecies = p.species;
       _photoPath = p.photoPath;
+
+      final species = _legacySpecies[p.species] ?? p.species;
+      if (!_species.contains(species)) _species.add(species);
+      _selectedSpecies = species;
+
+      _selectedVaccines = Pet.vaccineOptions.contains(p.vaccines)
+          ? p.vaccines!
+          : Pet.vaccinesUnknown;
     } else {
       _ownerNameController.text = widget.defaultOwnerName;
       _ownerPhoneController.text = widget.defaultOwnerPhone;
@@ -66,6 +89,8 @@ class _AddPetScreenState extends State<AddPetScreen> {
     _nameController.dispose();
     _breedController.dispose();
     _birthDateController.dispose();
+    _weightController.dispose();
+    _descriptionController.dispose();
     _ownerNameController.dispose();
     _ownerPhoneController.dispose();
     super.dispose();
@@ -85,7 +110,8 @@ class _AddPetScreenState extends State<AddPetScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('No se pudo seleccionar imagen: $e'),
+          SnackBar(
+              content: Text('No se pudo seleccionar imagen: $e'),
               backgroundColor: Colors.orange),
         );
       }
@@ -122,33 +148,61 @@ class _AddPetScreenState extends State<AddPetScreen> {
     } catch (_) {}
   }
 
+  /// Convierte el texto del peso (acepta coma o punto) en número, o null.
+  double? _parseWeight() {
+    final raw = _weightController.text.trim().replaceAll(',', '.');
+    if (raw.isEmpty) return null;
+    final value = double.tryParse(raw);
+    if (value == null) return null;
+    return double.parse(value.toStringAsFixed(2));
+  }
+
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
     FocusScope.of(context).unfocus();
     setState(() => _isSaving = true);
 
     try {
-      final petId = _isEditing
-          ? widget.pet!.id
-          : DateTime.now().millisecondsSinceEpoch.toString();
+      // Mascota nueva: el id (UUID) se genera aquí. Al editar se conserva.
+      final petId =
+      _isEditing ? widget.pet!.id : PetStorageService.newPetId();
 
-      // ── Subida de foto a Supabase Storage ────────────────────────────
-      // Si el usuario eligió una foto nueva (ruta local en el dispositivo),
-      // la subimos al bucket y nos quedamos con la URL pública resultante.
-      // Si _photoPath ya era una URL (no se tocó la foto al editar) o no hay
-      // foto, uploadPetPhoto la deja pasar o devuelve null sin romper nada.
+      // ── Foto de identificación ───────────────────────────────────────
+      // Si se eligió una foto nueva (ruta local), se sube a Supabase Storage
+      // con la misma ruta que usa la web. Si la subida falla se cancela el
+      // guardado: así nunca queda una ruta del teléfono guardada en la nube.
       String? finalPhotoUrl = _photoPath;
-      if (_photoPath != null) {
-        final uploadedUrl =
-        await PetStorageService.uploadPetPhoto(_photoPath!, petId);
-        if (uploadedUrl != null) {
-          finalPhotoUrl = uploadedUrl;
+      List<String> fotos = widget.pet?.fotos ?? const <String>[];
+
+      final photoChanged = _photoPath != null && !_isUrl(_photoPath!);
+      if (photoChanged) {
+        final uploadedUrl = await PetStorageService.uploadPetPhoto(
+          _photoPath!,
+          petId,
+          userId: widget.userId,
+        );
+        if (uploadedUrl == null) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text(
+                    'No se pudo subir la foto. Revisa tu conexión e inténtalo de nuevo.'),
+                backgroundColor: Colors.redAccent,
+              ),
+            );
+          }
+          return;
         }
-        // Si la subida falla (ej. sin internet), finalPhotoUrl se queda con
-        // la ruta local: el PDF nativo de Flutter seguirá funcionando en este
-        // dispositivo, aunque la ficha web de GitHub no podrá mostrar la foto
-        // hasta que haya conexión y se vuelva a guardar.
+        finalPhotoUrl = uploadedUrl;
+
+        // La web guarda todas las fotos en `fotos` y la primera como foto de
+        // perfil. Aquí se reemplaza solo la primera y se conservan las demás.
+        fotos = fotos.isEmpty
+            ? [uploadedUrl]
+            : [uploadedUrl, ...fotos.skip(1)];
       }
+
+      final description = _descriptionController.text.trim();
 
       final pet = Pet(
         id: petId,
@@ -160,6 +214,12 @@ class _AddPetScreenState extends State<AddPetScreen> {
         ownerPhone: _ownerPhoneController.text.trim(),
         ownerEmail: '',
         photoPath: finalPhotoUrl,
+        weightKg: _parseWeight(),
+        vaccines: _selectedVaccines == Pet.vaccinesUnknown
+            ? null
+            : _selectedVaccines,
+        description: description.isEmpty ? null : description,
+        fotos: fotos,
       );
 
       if (_isEditing) {
@@ -186,13 +246,31 @@ class _AddPetScreenState extends State<AddPetScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error al guardar: $e'),
+          SnackBar(
+              content: Text('Error al guardar: $e'),
               backgroundColor: Colors.redAccent),
         );
       }
     } finally {
       if (mounted) setState(() => _isSaving = false);
     }
+  }
+
+  // ─── UI ───────────────────────────────────────────────────────────────────
+
+  InputDecoration _underlineDecoration(String label,
+      {String? hint, String? suffix}) {
+    return InputDecoration(
+      labelText: label,
+      hintText: hint,
+      suffixText: suffix,
+      labelStyle: const TextStyle(color: Color(0xFF007777)),
+      enabledBorder: const UnderlineInputBorder(
+          borderSide: BorderSide(color: Color(0xFF00A3A3), width: 1.5)),
+      focusedBorder: const UnderlineInputBorder(
+          borderSide: BorderSide(color: Color(0xFF007777), width: 2)),
+      contentPadding: const EdgeInsets.symmetric(vertical: 8),
+    );
   }
 
   @override
@@ -228,7 +306,6 @@ class _AddPetScreenState extends State<AddPetScreen> {
                 ),
               ),
             ),
-
             SafeArea(
               child: SingleChildScrollView(
                 padding: EdgeInsets.fromLTRB(20, 8, 20, 24 + bottomPadding),
@@ -255,15 +332,19 @@ class _AddPetScreenState extends State<AddPetScreen> {
                             Center(child: _buildPhotoSelector()),
                             const SizedBox(height: 6),
                             const Center(
-                              child: Text('Toca para agregar foto',
+                              child: Text(
+                                  'Foto para identificar a tu mascota (opcional)',
+                                  textAlign: TextAlign.center,
                                   style: TextStyle(
-                                      fontSize: 12, color: AppColors.textLight)),
+                                      fontSize: 12,
+                                      color: AppColors.textLight)),
                             ),
                             const SizedBox(height: 20),
 
                             _sectionTitle('Datos de la Mascota'),
                             const SizedBox(height: 12),
 
+                            // Nombre
                             TextFormField(
                               controller: _nameController,
                               style: const TextStyle(
@@ -273,30 +354,22 @@ class _AddPetScreenState extends State<AddPetScreen> {
                                     RegExp(r'[a-zA-ZáéíóúÁÉÍÓÚñÑ\s]')),
                                 LengthLimitingTextInputFormatter(50),
                               ],
-                              decoration: const InputDecoration(
-                                labelText: 'Nombre *',
-                                hintText: 'Solo letras, máx. 50 caracteres',
-                                labelStyle: TextStyle(color: Color(0xFF007777)),
-                                enabledBorder: UnderlineInputBorder(
-                                    borderSide: BorderSide(
-                                        color: Color(0xFF00A3A3), width: 1.5)),
-                                focusedBorder: UnderlineInputBorder(
-                                    borderSide: BorderSide(
-                                        color: Color(0xFF007777), width: 2)),
-                                contentPadding:
-                                EdgeInsets.symmetric(vertical: 8),
-                              ),
+                              decoration: _underlineDecoration('Nombre *',
+                                  hint: 'Ej: Luna'),
                               validator: (v) {
-                                if (v == null || v.trim().isEmpty)
+                                if (v == null || v.trim().isEmpty) {
                                   return 'Campo requerido';
+                                }
                                 return null;
                               },
                             ),
                             const SizedBox(height: 16),
 
+                            // Especie
                             _buildSpeciesDropdown(),
                             const SizedBox(height: 16),
 
+                            // Raza
                             TextFormField(
                               controller: _breedController,
                               style: const TextStyle(
@@ -306,26 +379,18 @@ class _AddPetScreenState extends State<AddPetScreen> {
                                     RegExp(r'[a-zA-ZáéíóúÁÉÍÓÚñÑ\s]')),
                                 LengthLimitingTextInputFormatter(50),
                               ],
-                              decoration: const InputDecoration(
-                                labelText: 'Raza *',
-                                labelStyle: TextStyle(color: Color(0xFF007777)),
-                                enabledBorder: UnderlineInputBorder(
-                                    borderSide: BorderSide(
-                                        color: Color(0xFF00A3A3), width: 1.5)),
-                                focusedBorder: UnderlineInputBorder(
-                                    borderSide: BorderSide(
-                                        color: Color(0xFF007777), width: 2)),
-                                contentPadding:
-                                EdgeInsets.symmetric(vertical: 8),
-                              ),
+                              decoration: _underlineDecoration('Raza *',
+                                  hint: 'Ej: Mestizo'),
                               validator: (v) {
-                                if (v == null || v.trim().isEmpty)
+                                if (v == null || v.trim().isEmpty) {
                                   return 'Campo requerido';
+                                }
                                 return null;
                               },
                             ),
                             const SizedBox(height: 16),
 
+                            // Fecha de nacimiento
                             GestureDetector(
                               onTap: _pickDate,
                               child: AbsorbPointer(
@@ -334,6 +399,56 @@ class _AddPetScreenState extends State<AddPetScreen> {
                                   hint: 'Toca para seleccionar',
                                   controller: _birthDateController,
                                 ),
+                              ),
+                            ),
+                            const SizedBox(height: 16),
+
+                            // Peso (opcional)
+                            TextFormField(
+                              controller: _weightController,
+                              style: const TextStyle(
+                                  color: AppColors.textDark, fontSize: 14),
+                              keyboardType: const TextInputType.numberWithOptions(
+                                  decimal: true),
+                              inputFormatters: [
+                                FilteringTextInputFormatter.allow(
+                                    RegExp(r'[0-9.,]')),
+                                LengthLimitingTextInputFormatter(6),
+                              ],
+                              decoration: _underlineDecoration(
+                                  'Peso en kg (opcional)',
+                                  hint: 'Ej: 8.5',
+                                  suffix: 'kg'),
+                              validator: (v) {
+                                if (v == null || v.trim().isEmpty) return null;
+                                final n = double.tryParse(
+                                    v.trim().replaceAll(',', '.'));
+                                if (n == null) return 'Ingresa un número válido';
+                                if (n <= 0) return 'Debe ser mayor a 0';
+                                if (n > 200) return 'Máximo 200 kg';
+                                return null;
+                              },
+                            ),
+                            const SizedBox(height: 16),
+
+                            // Vacunas al día (opcional)
+                            _buildVaccinesDropdown(),
+                            const SizedBox(height: 16),
+
+                            // Descripción (opcional)
+                            TextFormField(
+                              controller: _descriptionController,
+                              style: const TextStyle(
+                                  color: AppColors.textDark, fontSize: 14),
+                              keyboardType: TextInputType.multiline,
+                              textCapitalization: TextCapitalization.sentences,
+                              minLines: 3,
+                              maxLines: 5,
+                              maxLength: 500,
+                              decoration: _underlineDecoration(
+                                'Descripción / observaciones (opcional)',
+                                hint:
+                                'Ej: Es tranquila, se lleva bien con otros animales y necesita alimento especial.',
                               ),
                             ),
 
@@ -345,11 +460,13 @@ class _AddPetScreenState extends State<AddPetScreen> {
                               children: [
                                 Icon(Icons.lock_outline,
                                     size: 13,
-                                    color: const Color(0xFF007777).withOpacity(0.6)),
+                                    color: const Color(0xFF007777)
+                                        .withOpacity(0.6)),
                                 const SizedBox(width: 5),
                                 const Text('Editables desde Configuración',
                                     style: TextStyle(
-                                        fontSize: 12, color: AppColors.textLight)),
+                                        fontSize: 12,
+                                        color: AppColors.textLight)),
                               ],
                             ),
                             const SizedBox(height: 12),
@@ -383,7 +500,8 @@ class _AddPetScreenState extends State<AddPetScreen> {
                               child: ElevatedButton(
                                 onPressed: _save,
                                 style: ElevatedButton.styleFrom(
-                                  backgroundColor: const Color(0xFF007777),
+                                  backgroundColor:
+                                  const Color(0xFF007777),
                                   foregroundColor: Colors.white,
                                   shape: RoundedRectangleBorder(
                                       borderRadius:
@@ -415,18 +533,21 @@ class _AddPetScreenState extends State<AddPetScreen> {
     );
   }
 
-  Widget _readOnlyField({required String label, required String value, required IconData icon}) {
+  Widget _readOnlyField(
+      {required String label,
+        required String value,
+        required IconData icon}) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
         color: const Color(0xFF007777).withOpacity(0.05),
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(
-            color: const Color(0xFF007777).withOpacity(0.2)),
+        border: Border.all(color: const Color(0xFF007777).withOpacity(0.2)),
       ),
       child: Row(
         children: [
-          Icon(icon, size: 18, color: const Color(0xFF007777).withOpacity(0.7)),
+          Icon(icon,
+              size: 18, color: const Color(0xFF007777).withOpacity(0.7)),
           const SizedBox(width: 10),
           Expanded(
             child: Column(
@@ -458,8 +579,7 @@ class _AddPetScreenState extends State<AddPetScreen> {
       decoration: BoxDecoration(
         color: const Color(0xFF007777).withOpacity(0.05),
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(
-            color: const Color(0xFF007777).withOpacity(0.2)),
+        border: Border.all(color: const Color(0xFF007777).withOpacity(0.2)),
       ),
       child: Row(
         children: [
@@ -500,7 +620,8 @@ class _AddPetScreenState extends State<AddPetScreen> {
       child: Stack(
         children: [
           Container(
-            width: 100, height: 100,
+            width: 100,
+            height: 100,
             decoration: BoxDecoration(
               color: const Color(0xFF007777).withOpacity(0.1),
               shape: BoxShape.circle,
@@ -510,12 +631,14 @@ class _AddPetScreenState extends State<AddPetScreen> {
             child: _buildPhotoPreview(),
           ),
           Positioned(
-            bottom: 0, right: 0,
+            bottom: 0,
+            right: 0,
             child: Container(
               padding: const EdgeInsets.all(4),
               decoration: const BoxDecoration(
                   color: Color(0xFF007777), shape: BoxShape.circle),
-              child: const Icon(Icons.camera_alt, size: 16, color: Colors.white),
+              child:
+              const Icon(Icons.camera_alt, size: 16, color: Colors.white),
             ),
           ),
         ],
@@ -530,7 +653,7 @@ class _AddPetScreenState extends State<AddPetScreen> {
     if (_photoPath == null) {
       return const Icon(Icons.pets, size: 44, color: Color(0xFF007777));
     }
-    if (_photoPath!.startsWith('http://') || _photoPath!.startsWith('https://')) {
+    if (_isUrl(_photoPath!)) {
       return Image.network(
         _photoPath!,
         fit: BoxFit.cover,
@@ -549,21 +672,28 @@ class _AddPetScreenState extends State<AddPetScreen> {
   Widget _buildSpeciesDropdown() {
     return DropdownButtonFormField<String>(
       value: _selectedSpecies,
-      decoration: const InputDecoration(
-        labelText: 'Especie *',
-        labelStyle: TextStyle(color: Color(0xFF007777)),
-        enabledBorder: UnderlineInputBorder(
-            borderSide: BorderSide(color: Color(0xFF00A3A3), width: 1.5)),
-        focusedBorder: UnderlineInputBorder(
-            borderSide: BorderSide(color: Color(0xFF007777), width: 2)),
-        contentPadding: EdgeInsets.symmetric(vertical: 8),
-      ),
+      isExpanded: true,
+      decoration: _underlineDecoration('Especie *'),
       dropdownColor: const Color(0xFFF5F5F0),
       style: const TextStyle(color: AppColors.textDark, fontSize: 14),
       items: _species
           .map((s) => DropdownMenuItem(value: s, child: Text(s)))
           .toList(),
       onChanged: (v) => setState(() => _selectedSpecies = v!),
+    );
+  }
+
+  Widget _buildVaccinesDropdown() {
+    return DropdownButtonFormField<String>(
+      value: _selectedVaccines,
+      isExpanded: true,
+      decoration: _underlineDecoration('Vacunas al día (opcional)'),
+      dropdownColor: const Color(0xFFF5F5F0),
+      style: const TextStyle(color: AppColors.textDark, fontSize: 14),
+      items: Pet.vaccineOptions
+          .map((s) => DropdownMenuItem(value: s, child: Text(s)))
+          .toList(),
+      onChanged: (v) => setState(() => _selectedVaccines = v!),
     );
   }
 

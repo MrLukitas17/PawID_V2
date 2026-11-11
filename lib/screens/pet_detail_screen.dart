@@ -197,6 +197,10 @@ class _PetDetailScreenState extends State<PetDetailScreen> {
                 _infoRow('Raza', _pet.breed),
                 _infoRow('Fecha de nacimiento', _pet.birthDate),
                 _infoRow('Edad', _pet.age),
+                _infoRow('Peso', _pet.weightLabel ?? 'No informado'),
+                _infoRow('Vacunas al día', _pet.vaccines ?? 'No informado'),
+                if (_pet.description != null && _pet.description!.isNotEmpty)
+                  _infoRow('Descripción', _pet.description!),
               ],
             ),
             const SizedBox(height: 16),
@@ -363,10 +367,12 @@ class _PetDetailScreenState extends State<PetDetailScreen> {
             textAlign: TextAlign.center,
           ),
           const SizedBox(height: 16),
+          // Más grande que antes: el QR ahora lleva más datos (peso, vacunas,
+          // descripción) y así se escanea con más facilidad.
           QrImageView(
             data: _qrData,
             version: QrVersions.auto,
-            size: 180,
+            size: 220,
             eyeStyle: const QrEyeStyle(
                 eyeShape: QrEyeShape.square, color: AppColors.primary),
             dataModuleStyle: const QrDataModuleStyle(
