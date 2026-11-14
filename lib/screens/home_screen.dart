@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../services/notification_service.dart';
 import '../theme/app_theme.dart';
 import 'pets_screen.dart';
 import 'calendario_screen.dart';
@@ -45,6 +46,29 @@ class _HomeScreenState extends State<HomeScreen> {
     _userName = nombre.isNotEmpty ? nombre : 'Usuario';
     _userPhone = widget.userPhone;
     _userPhotoPath = widget.userPhotoPath;
+
+    // Recordatorios: reprograma los avisos con los eventos del usuario y
+    // escucha cuando se toca una notificación.
+    NotificationService.instance.tappedPayload.addListener(_onNotificationTap);
+    NotificationService.instance.syncFromCloud(widget.userId);
+    // Si la app se abrió tocando una notificación, ir al calendario
+    if (NotificationService.instance.tappedPayload.value != null) {
+      NotificationService.instance.tappedPayload.value = null;
+      _selectedIndex = 2;
+    }
+  }
+
+  void _onNotificationTap() {
+    if (NotificationService.instance.tappedPayload.value == null) return;
+    NotificationService.instance.tappedPayload.value = null;
+    if (mounted) setState(() => _selectedIndex = 2);
+  }
+
+  @override
+  void dispose() {
+    NotificationService.instance.tappedPayload
+        .removeListener(_onNotificationTap);
+    super.dispose();
   }
 
   @override
@@ -392,6 +416,8 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                   );
                   if (confirmar == true) {
+                    // Los recordatorios son de este usuario: se cancelan al salir
+                    await NotificationService.instance.cancelAll();
                     await Supabase.instance.client.auth.signOut();
                     if (context.mounted) {
                       Navigator.pushAndRemoveUntil(

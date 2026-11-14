@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:table_calendar/table_calendar.dart';
 import '../models/evento.dart';
 import '../services/calendario_service.dart';
+import '../services/notification_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/recordatorios_sheet.dart';
 import 'add_evento_screen.dart';
 
 class CalendarioScreen extends StatefulWidget {
@@ -38,6 +40,9 @@ class _CalendarioScreenState extends State<CalendarioScreen> {
     setState(() => _loading = true);
     final eventos = await CalendarioService.loadEventosCloud(widget.userId);
     if (mounted) setState(() { _eventos = eventos; _loading = false; });
+    // Reprograma los recordatorios con los eventos actuales (agregar, editar
+    // y borrar terminan aquí, así que siempre quedan al día).
+    NotificationService.instance.sync(eventos);
   }
 
   List<Evento> _getEventosDelDia(DateTime day) {
@@ -97,6 +102,11 @@ class _CalendarioScreenState extends State<CalendarioScreen> {
                 fontWeight: FontWeight.w700,
                 fontSize: 22)),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.notifications_outlined, color: AppColors.primary),
+            tooltip: 'Recordatorios',
+            onPressed: () => showRecordatoriosSheet(context, eventos: _eventos),
+          ),
           IconButton(
             icon: const Icon(Icons.refresh, color: AppColors.primary),
             onPressed: _loadEventos,

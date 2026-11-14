@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:uuid/uuid.dart';
 import '../models/evento.dart';
 import '../models/pet.dart';
 import '../services/calendario_service.dart';
+import '../services/notification_service.dart';
 import '../services/pet_storage_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/paw_text_field.dart';
@@ -151,9 +153,10 @@ class _AddEventoScreenState extends State<AddEventoScreen> {
 
     try {
       final evento = Evento(
+        // Los eventos nuevos se crean con un UUID, como el resto de la base de datos
         id: _isEditing
             ? widget.evento!.id
-            : DateTime.now().millisecondsSinceEpoch.toString(),
+            : const Uuid().v4(),
         usuarioId: widget.userId,
         mascotaId: _mascotaId!,
         mascotaNombre: _mascotaNombre,
@@ -170,6 +173,9 @@ class _AddEventoScreenState extends State<AddEventoScreen> {
       } else {
         await CalendarioService.addEvento(evento);
       }
+
+      // Pide el permiso de notificaciones la primera vez que se guarda un evento
+      await NotificationService.instance.ensurePermissionAsked();
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
