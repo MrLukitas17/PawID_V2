@@ -12,7 +12,7 @@ returns table (
   nombre           text,
   especie          text,
   raza             text,
-  fecha_nacimiento date,
+  fecha_nacimiento text,
   peso_kg          numeric,
   vacunas          text,
   descripcion      text,
@@ -29,7 +29,7 @@ as $$
          m.nombre::text,
          m.especie::text,
          m.raza::text,
-         m.fecha_nacimiento::date,
+         m.fecha_nacimiento::text,   -- yyyy-MM-dd (datos antiguos: dd/MM/yyyy o vacío)
          m.peso_kg::numeric,
          m.vacunas::text,
          left(m.descripcion::text, 300),
