@@ -1,5 +1,4 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
-import 'sitio_publico.dart';
 
 /// Configuración del backend.
 ///
@@ -18,9 +17,6 @@ class SupabaseConfig {
   /// Client ID del cliente OAuth de tipo "Aplicación web" de Google Cloud.
   static const String googleWebClientId =
       String.fromEnvironment('GOOGLE_WEB_CLIENT_ID');
-
-  static String get confirmUrl => SitioPublico.confirmUrl;
-  static String get resetUrl => SitioPublico.resetUrl;
 
   /// Detiene la app con un mensaje claro si se compiló sin env.json.
   static void verificar() {

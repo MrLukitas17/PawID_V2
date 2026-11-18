@@ -12,32 +12,112 @@ class ForgotPasswordScreen extends StatefulWidget {
 
 class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   final _emailFormKey = GlobalKey<FormState>();
+  final _codeFormKey = GlobalKey<FormState>();
+  final _passwordFormKey = GlobalKey<FormState>();
   final _emailController = TextEditingController();
+  final _codeController = TextEditingController();
+  final _newPasswordController = TextEditingController();
+  final _confirmPasswordController = TextEditingController();
 
-  bool _sent = false;
+  // Pasos del BPMN "Cambiar Contraseña" (Eva 2):
+  // 0 = ingresar correo, 1 = ingresar código, 2 = nueva contraseña.
+  int _paso = 0;
   bool _loading = false;
+  bool _showNewPassword = false;
+  bool _showConfirmPassword = false;
+
+  // Lógica de requisitos
+  bool get _hasMinLength => _newPasswordController.text.length >= 10;
+  bool get _hasUppercase => _newPasswordController.text.contains(RegExp(r'[A-Z]'));
+  bool get _hasLowercase => _newPasswordController.text.contains(RegExp(r'[a-z]'));
+  bool get _hasNumber => _newPasswordController.text.contains(RegExp(r'[0-9]'));
+  bool get _hasSpecial => _newPasswordController.text.contains(RegExp(r'[!@#%&*.,;:_=+?\-/\\()\[\]{}^~|<>]'));
+  bool get _allMet => _hasMinLength && _hasUppercase && _hasLowercase && _hasNumber && _hasSpecial;
+
+  @override
+  void initState() {
+    super.initState();
+    _newPasswordController.addListener(() => setState(() {}));
+  }
 
   @override
   void dispose() {
     _emailController.dispose();
+    _codeController.dispose();
+    _newPasswordController.dispose();
+    _confirmPasswordController.dispose();
     super.dispose();
   }
 
-  /// Supabase Auth envía un enlace al correo. Solo quien tiene acceso a ese
-  /// correo puede crear la contraseña nueva (en la página restablecer.html).
-  Future<void> _sendLink() async {
+  void _error(String msg) => ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(msg), backgroundColor: Colors.redAccent));
+
+  /// Paso 1: verifica que el correo esté registrado y envía el código.
+  Future<void> _verifyEmail() async {
     if (!_emailFormKey.currentState!.validate()) return;
     FocusScope.of(context).unfocus();
     setState(() => _loading = true);
-    final error = await AuthService.sendPasswordReset(_emailController.text);
-    if (!mounted) return;
-    setState(() => _loading = false);
-    if (error != null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(error), backgroundColor: Colors.redAccent));
+    try {
+      final email = _emailController.text.trim().toLowerCase();
+      if (!await AuthService.emailRegistrado(email)) {
+        if (mounted) _error('Correo no encontrado');
+        return;
+      }
+      final error = await AuthService.enviarCodigoRecuperacion(email);
+      if (!mounted) return;
+      if (error != null) {
+        _error(error);
+      } else {
+        setState(() => _paso = 1);
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  /// Paso 2: Supabase valida el código de recuperación.
+  Future<void> _verifyCode() async {
+    if (!_codeFormKey.currentState!.validate()) return;
+    FocusScope.of(context).unfocus();
+    setState(() => _loading = true);
+    try {
+      final error = await AuthService.validarCodigoRecuperacion(
+        email: _emailController.text,
+        codigo: _codeController.text,
+      );
+      if (!mounted) return;
+      if (error != null) {
+        _error(error);
+      } else {
+        setState(() => _paso = 2);
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  /// Paso 3: guarda la nueva contraseña.
+  Future<void> _changePassword() async {
+    if (!_passwordFormKey.currentState!.validate()) return;
+    if (!_allMet) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('La contraseña no cumple todos los requisitos'), backgroundColor: Colors.orange));
       return;
     }
-    setState(() => _sent = true);
+    FocusScope.of(context).unfocus();
+    setState(() => _loading = true);
+    try {
+      final error = await AuthService.changePassword(_newPasswordController.text);
+      if (!mounted) return;
+      if (error != null) {
+        _error(error);
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('✅ Contraseña actualizada correctamente'), backgroundColor: AppColors.primary));
+      await Future.delayed(const Duration(seconds: 2));
+      if (mounted) Navigator.pop(context);
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
   }
 
   @override
@@ -63,10 +143,10 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
             ),
             const SizedBox(height: 24),
 
-            if (!_sent) ...[
+            if (_paso == 0) ...[
               const Text('Ingresa tu email registrado', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: AppColors.textDark)),
               const SizedBox(height: 8),
-              const Text('Te enviaremos un enlace para crear una contraseña nueva.', textAlign: TextAlign.center, style: TextStyle(fontSize: 13, color: AppColors.textMedium)),
+              const Text('Te enviaremos un código de recuperación a ese email.', textAlign: TextAlign.center, style: TextStyle(fontSize: 13, color: AppColors.textMedium)),
               const SizedBox(height: 32),
               Form(
                 key: _emailFormKey,
@@ -74,26 +154,111 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                   children: [
                     PawTextField(label: 'Email', hint: 'ejemplo@email.com', controller: _emailController, keyboardType: TextInputType.emailAddress),
                     const SizedBox(height: 32),
-                    _loading ? const CircularProgressIndicator(color: AppColors.primary) : ElevatedButton(onPressed: _sendLink, child: const Text('Enviar enlace')),
+                    _loading ? const CircularProgressIndicator(color: AppColors.primary) : ElevatedButton(onPressed: _verifyEmail, child: const Text('Enviar código')),
+                  ],
+                ),
+              ),
+            ] else if (_paso == 1) ...[
+              const Text('Ingresa el código', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: AppColors.textDark)),
+              const SizedBox(height: 8),
+              Text('Enviamos un código de recuperación a ${_emailController.text.trim()}. Revisa también la carpeta de spam.', textAlign: TextAlign.center, style: const TextStyle(fontSize: 13, color: AppColors.textMedium)),
+              const SizedBox(height: 32),
+              Form(
+                key: _codeFormKey,
+                child: Column(
+                  children: [
+                    TextFormField(
+                      controller: _codeController,
+                      keyboardType: TextInputType.number,
+                      textAlign: TextAlign.center,
+                      maxLength: 10,
+                      style: const TextStyle(fontSize: 22, letterSpacing: 6, fontWeight: FontWeight.w700),
+                      decoration: const InputDecoration(labelText: 'Código de recuperación', counterText: ''),
+                      validator: (v) => (v == null || !RegExp(r'^\d{6,10}$').hasMatch(v.trim())) ? 'Ingresa el código que recibiste' : null,
+                    ),
+                    const SizedBox(height: 32),
+                    _loading ? const CircularProgressIndicator(color: AppColors.primary) : ElevatedButton(onPressed: _verifyCode, child: const Text('Validar código')),
+                    const SizedBox(height: 12),
+                    TextButton(onPressed: _loading ? null : _verifyEmail, child: const Text('Reenviar código')),
                   ],
                 ),
               ),
             ] else ...[
-              const Icon(Icons.mark_email_read_outlined, color: Colors.green, size: 40),
-              const SizedBox(height: 16),
-              const Text('Revisa tu correo', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: AppColors.textDark)),
-              const SizedBox(height: 8),
-              Text(
-                'Si existe una cuenta con ${_emailController.text.trim()}, recibirás un enlace para crear tu nueva contraseña. Después vuelve a la app e inicia sesión.',
-                textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 13, color: AppColors.textMedium),
+              Row(
+                children: [
+                  const Icon(Icons.check_circle, color: Colors.green, size: 18),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text('Código validado: ${_emailController.text}', style: const TextStyle(fontSize: 13, color: Colors.green, fontWeight: FontWeight.w600))),
+                ],
               ),
-              const SizedBox(height: 32),
-              ElevatedButton(onPressed: () => Navigator.pop(context), child: const Text('Volver al inicio de sesión')),
+              const SizedBox(height: 24),
+              const Text('Crea tu nueva contraseña', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: AppColors.textDark)),
+              const SizedBox(height: 24),
+              Form(
+                key: _passwordFormKey,
+                child: Column(
+                  children: [
+                    TextFormField(
+                      controller: _newPasswordController,
+                      obscureText: !_showNewPassword,
+                      decoration: InputDecoration(
+                        labelText: 'Nueva contraseña',
+                        suffixIcon: IconButton(icon: Icon(_showNewPassword ? Icons.visibility_off : Icons.visibility), onPressed: () => setState(() => _showNewPassword = !_showNewPassword)),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    _passwordRequirements(),
+                    const SizedBox(height: 16),
+                    TextFormField(
+                      controller: _confirmPasswordController,
+                      obscureText: !_showConfirmPassword,
+                      decoration: InputDecoration(
+                        labelText: 'Confirmar contraseña',
+                        suffixIcon: IconButton(icon: Icon(_showConfirmPassword ? Icons.visibility_off : Icons.visibility), onPressed: () => setState(() => _showConfirmPassword = !_showConfirmPassword)),
+                      ),
+                      validator: (v) => v != _newPasswordController.text ? 'Las contraseñas no coinciden' : null,
+                    ),
+                    const SizedBox(height: 32),
+                    _loading ? const CircularProgressIndicator(color: AppColors.primary) : ElevatedButton(onPressed: _changePassword, child: const Text('Cambiar contraseña')),
+                  ],
+                ),
+              ),
             ],
           ],
         ),
       ),
     );
   }
+
+  Widget _passwordRequirements() => Container(
+    padding: const EdgeInsets.all(14),
+    decoration: BoxDecoration(
+      color: _allMet ? Colors.green.withOpacity(0.05) : AppColors.primary.withOpacity(0.05),
+      borderRadius: BorderRadius.circular(10),
+      border: Border.all(color: _allMet ? Colors.green.withOpacity(0.3) : AppColors.primary.withOpacity(0.15)),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(_allMet ? '¡Contraseña segura!' : 'Requisitos:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: _allMet ? Colors.green : AppColors.primary)),
+        const SizedBox(height: 8),
+        _requirementRow('Mínimo 10 caracteres', _hasMinLength),
+        _requirementRow('Al menos una mayúscula (A-Z)', _hasUppercase),
+        _requirementRow('Al menos una minúscula (a-z)', _hasLowercase),
+        _requirementRow('Al menos un número (0-9)', _hasNumber),
+        _requirementRow('Al menos un carácter especial', _hasSpecial),
+      ],
+    ),
+  );
+
+  Widget _requirementRow(String text, bool met) => Padding(
+    padding: const EdgeInsets.only(bottom: 4),
+    child: Row(
+      children: [
+        Icon(met ? Icons.check_circle : Icons.radio_button_unchecked, size: 16, color: met ? Colors.green : AppColors.textLight),
+        const SizedBox(width: 8),
+        Text(text, style: TextStyle(fontSize: 12, color: met ? Colors.green : AppColors.textLight)),
+      ],
+    ),
+  );
 }

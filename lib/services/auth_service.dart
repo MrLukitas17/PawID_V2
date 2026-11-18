@@ -19,20 +19,25 @@ class AuthService {
   // guarda la contraseña ni su hash. La tabla `usuarios` solo guarda el
   // perfil y queda ligada a la cuenta mediante la columna `auth_id`.
 
-  /// Registra un usuario nuevo. Supabase envía un correo para confirmar la
-  /// cuenta antes del primer inicio de sesión.
+  /// Registra un usuario nuevo (BPMN "Crear Cuenta", Eva 2): Supabase
+  /// verifica que el correo no esté en uso, crea la cuenta y el perfil.
+  /// Después el usuario inicia sesión desde la pantalla de login.
   static Future<String?> register({
     required String nombre,
     required String email,
     required String password,
   }) async {
     try {
-      await _client.auth.signUp(
+      final res = await _client.auth.signUp(
         email: email.toLowerCase().trim(),
         password: password,
         data: {'nombre': nombre.trim()},
-        emailRedirectTo: SupabaseConfig.confirmUrl,
       );
+      if (res.session != null) {
+        // Crea el perfil en `usuarios` y vuelve a la pantalla de login.
+        await _vincularPerfil(nombre: nombre.trim());
+        await _client.auth.signOut();
+      }
       return null;
     } on AuthException catch (e) {
       return _mensajeAuth(e);
@@ -59,35 +64,79 @@ class AuthService {
     }
   }
 
-  /// Envía al correo un enlace para crear una contraseña nueva. Por
-  /// seguridad, la respuesta es la misma exista o no la cuenta.
-  static Future<String?> sendPasswordReset(String email) async {
+  /// ¿Existe una cuenta con este correo? (validación del registro y paso 1
+  /// del BPMN "Cambiar Contraseña").
+  static Future<bool> emailRegistrado(String email) async {
     try {
-      await _client.auth.resetPasswordForEmail(
-        email.toLowerCase().trim(),
-        redirectTo: SupabaseConfig.resetUrl,
+      final r = await _client.rpc('correo_registrado',
+          params: {'p_email': email.toLowerCase().trim()});
+      return r == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // ─── RECUPERACIÓN DE CONTRASEÑA (BPMN "Cambiar Contraseña", Eva 2) ──────
+  // 1. Se verifica que el correo esté registrado.
+  // 2. Supabase genera un código de recuperación y lo envía al correo.
+  // 3. El usuario ingresa el código en la app y Supabase lo valida.
+  // 4. El usuario ingresa la nueva contraseña y Supabase la actualiza.
+
+  static Future<String?> enviarCodigoRecuperacion(String email) async {
+    try {
+      await _client.auth.resetPasswordForEmail(email.toLowerCase().trim());
+      return null;
+    } on AuthException catch (e) {
+      return _mensajeAuth(e);
+    } catch (e) {
+      return 'No se pudo enviar el código: $e';
+    }
+  }
+
+  static Future<String?> validarCodigoRecuperacion({
+    required String email,
+    required String codigo,
+  }) async {
+    try {
+      await _client.auth.verifyOTP(
+        email: email.toLowerCase().trim(),
+        token: codigo.trim(),
+        type: OtpType.recovery,
       );
       return null;
     } on AuthException catch (e) {
       return _mensajeAuth(e);
     } catch (e) {
-      return 'No se pudo enviar el correo: $e';
+      return 'No se pudo validar el código: $e';
     }
   }
 
-  /// Cambia la contraseña del usuario que tiene la sesión iniciada.
-  static Future<void> changePassword(String newPassword) async {
-    await _client.auth.updateUser(UserAttributes(password: newPassword));
+  /// Cambia la contraseña del usuario con sesión iniciada (después de
+  /// validar el código) y cierra esa sesión temporal.
+  static Future<String?> changePassword(String newPassword,
+      {bool cerrarSesion = true}) async {
+    try {
+      await _client.auth.updateUser(UserAttributes(password: newPassword));
+      if (cerrarSesion) await _client.auth.signOut();
+      return null;
+    } on AuthException catch (e) {
+      return _mensajeAuth(e);
+    } catch (e) {
+      return 'Error al cambiar contraseña: $e';
+    }
   }
 
   static String _mensajeAuth(AuthException e) {
     final m = e.message.toLowerCase();
     if (m.contains('invalid login')) return 'Email o contraseña incorrectos.';
-    if (m.contains('not confirmed')) {
-      return 'Confirma tu cuenta con el enlace que enviamos a tu correo.';
+    if (m.contains('already registered') || e.code == 'user_already_exists') {
+      return 'Correo ya en uso.';
     }
-    if (m.contains('already registered')) {
-      return 'Este email ya está registrado. Inicia sesión.';
+    if (m.contains('expired') || (m.contains('invalid') && m.contains('token'))) {
+      return 'El código no es válido o ya venció.';
+    }
+    if (m.contains('same') && m.contains('password')) {
+      return 'La nueva contraseña debe ser distinta de la anterior.';
     }
     if (m.contains('password')) {
       return 'La contraseña no cumple los requisitos de seguridad.';

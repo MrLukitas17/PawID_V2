@@ -30,10 +30,16 @@ class _RegisterScreenState extends State<RegisterScreen> {
     super.dispose();
   }
 
-  // La disponibilidad del correo la valida Supabase Auth al registrar. No se
-  // consulta antes para no revelar qué correos tienen cuenta.
   Future<void> _validateEmail() async {
-    if (_emailError != null && mounted) setState(() => _emailError = null);
+    final email = _emailController.text.trim();
+    if (email.isEmpty) return;
+    if (!RegExp(r'^[\w-.]+@([\w-]+\.)+[\w-]{2,4}$').hasMatch(email)) return;
+    final exists = await AuthService.emailRegistrado(email);
+    if (mounted) {
+      setState(() {
+        _emailError = exists ? 'Este email ya está registrado.' : null;
+      });
+    }
   }
 
   Future<void> _handleRegister() async {
@@ -71,15 +77,13 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
-        content: Text(
-            '✅ Cuenta creada. Te enviamos un correo para confirmarla; '
-            'después podrás iniciar sesión.'),
+        content: Text('✅ Cuenta creada exitosamente. Inicia sesión.'),
         backgroundColor: Color(0xFF007777),
-        duration: Duration(seconds: 5),
+        duration: Duration(seconds: 2),
       ),
     );
 
-    await Future.delayed(const Duration(milliseconds: 3000));
+    await Future.delayed(const Duration(milliseconds: 1500));
     if (mounted) Navigator.pop(context);
   }
 

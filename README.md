@@ -10,7 +10,7 @@ Proyecto de Título · Ingeniería en Informática · INACAP · Grupo G04 · 202
 
 | Módulo | Descripción |
 |---|---|
-| Cuentas | Registro con correo y contraseña (con confirmación por correo) o inicio de sesión con Google (OAuth 2.0), ambos con Supabase Auth. Recuperación de contraseña mediante enlace al correo |
+| Cuentas | Registro con correo y contraseña o con Google (OAuth 2.0), ambos con Supabase Auth. Un correo corresponde a una sola cuenta. Recuperación de contraseña con un código enviado al correo |
 | Mascotas | Ficha con foto, especie, raza, peso, vacunas y descripción |
 | Código QR | Cada mascota tiene un QR con su identificador aleatorio (UUID). Al escanearlo se abre la **Vista Pública de Emergencia** con los datos de contacto del dueño, sin exponer otros datos personales |
 | Historial médico | Registro de consultas, vacunas y tratamientos; exportación a PDF |
@@ -28,7 +28,7 @@ Proyecto de Título · Ingeniería en Informática · INACAP · Grupo G04 · 202
 | Control de acceso | Row Level Security (RLS): cada usuario solo accede a sus propios datos |
 | Mapas | OpenStreetMap (`flutter_map`) y Overpass API |
 | Notificaciones | `flutter_local_notifications` + `timezone` (zona America/Santiago) |
-| Sitio público | Páginas HTML estáticas en Vercel: https://pawid-qr.vercel.app (código en [PawID_Escanear](https://github.com/MrLukitas17/PawID_Escanear)): Vista Pública de Emergencia, confirmación de cuenta y cambio de contraseña |
+| Vista Pública de Emergencia | Página HTML estática en Vercel: https://pawid-qr.vercel.app (código en [PawID_Escanear](https://github.com/MrLukitas17/PawID_Escanear)) |
 | CI/CD | GitHub Actions (análisis, pruebas, APK y keep-alive de Supabase) |
 
 ## 3. Requisitos previos
@@ -79,7 +79,7 @@ Las claves **no se guardan en el código**. Se entregan al compilar desde un arc
 | `SUPABASE_URL` | Supabase → Project Settings → API → Project URL |
 | `SUPABASE_ANON_KEY` | Supabase → Project Settings → API → clave `anon` (pública) |
 | `GOOGLE_WEB_CLIENT_ID` | Google Cloud Console → Credenciales → cliente OAuth "Aplicación web" |
-| `PUBLIC_SITE_URL` | Dirección del sitio público en Vercel, sin "/" al final (ej. `https://pawid-qr.vercel.app`) |
+| `PUBLIC_SITE_URL` | Dirección de la Vista Pública de Emergencia, sin "/" al final: `https://pawid-qr.vercel.app` |
 
 ## 6. Backend (Supabase)
 
@@ -93,31 +93,33 @@ Ejecuta en *SQL Editor*, en este orden:
 | Script | Qué hace |
 |---|---|
 | `supabase/migrations/20261117_ficha_publica.sql` | Función `ficha_publica(uuid)`: entrega solo los datos públicos de la mascota a quien escanea el QR (sin correo ni historial médico) |
-| `supabase/migrations/20261118_auth_rls.sql` | Liga `usuarios` con Supabase Auth, crea `vincular_usuario` y activa RLS en todas las tablas y en el bucket de fotos |
+| `supabase/migrations/20261118_auth_rls.sql` | Liga `usuarios` con Supabase Auth, crea `vincular_usuario` y `correo_registrado`, y activa RLS en todas las tablas y en el bucket de fotos |
 
 ### 6.2 Configuración de Supabase Auth
 
+Los flujos siguen los diagramas BPMN de *Inicio de Sesión*, *Crear Cuenta* y *Cambiar Contraseña*.
+
 | Dónde | Qué configurar |
 |---|---|
-| *Authentication → Sign In / Providers → Email* | Activar **Confirm email**. Largo mínimo de contraseña: **10** |
+| *Authentication → Sign In / Providers → Email* | **Enable Email provider** activado, **Confirm email** desactivado (la cuenta queda creada al registrarse) y largo mínimo de contraseña **10** |
 | *Authentication → Sign In / Providers → Google* | Activar Google con el `GOOGLE_WEB_CLIENT_ID` |
-| *Authentication → URL Configuration* | **Site URL:** el `PUBLIC_SITE_URL`. **Redirect URLs:** `PUBLIC_SITE_URL/confirmado.html` y `PUBLIC_SITE_URL/restablecer.html` |
-| *Authentication → Emails → SMTP Settings* | Configurar un SMTP propio (por ejemplo Brevo o Gmail con contraseña de aplicación). El servidor de correo incluido en Supabase solo envía a los miembros del equipo y como máximo 2 correos por hora |
-| *Authentication → Emails → Templates* | Cambiar el enlace de las plantillas (abajo) |
+| *Authentication → Emails → SMTP Settings* | Servidor de correo propio (ej. Gmail: `smtp.gmail.com`, puerto `465`, con contraseña de aplicación). El servidor incluido en Supabase solo envía a los miembros del equipo y como máximo 2 correos por hora |
+| *Authentication → Emails → Templates → Reset Password* | Plantilla con el código de recuperación (abajo) |
 
-**Plantilla "Confirm signup"** (enlace del botón):
-
-```html
-<a href="{{ .RedirectTo }}?token_hash={{ .TokenHash }}&type=email">Confirmar mi cuenta</a>
-```
-
-**Plantilla "Reset Password"** (enlace del botón):
+**Plantilla "Reset Password"** (asunto: `Tu código de recuperación de PawID`):
 
 ```html
-<a href="{{ .RedirectTo }}?token_hash={{ .TokenHash }}&type=recovery">Crear nueva contraseña</a>
+<h2>Recupera tu contraseña de PawID</h2>
+<p>Ingresa este código en la app para crear tu nueva contraseña:</p>
+<p style="font-size:28px;font-weight:bold;letter-spacing:6px">{{ .Token }}</p>
+<p>El código vence en 1 hora. Si no solicitaste el cambio, ignora este correo.</p>
 ```
 
-Con este formato, el enlace se valida en las páginas `confirmado.html` y `restablecer.html` del sitio público, sin depender del teléfono.
+**Recuperación de contraseña en la app:**
+1. El usuario ingresa su correo; si no está registrado, se muestra "Correo no encontrado".
+2. Supabase envía el código de recuperación al correo.
+3. El usuario ingresa el código; Supabase lo valida.
+4. El usuario ingresa la nueva contraseña (mismos requisitos del registro) y Supabase la actualiza.
 
 ## 7. Ejecutar y compilar
 
@@ -180,6 +182,6 @@ Ambos usan los secretos `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `GOOGLE_WEB_CLIENT_
 | Falla el inicio con Google | Revisa que la huella SHA-1 esté registrada en Google Cloud Console y que el Client ID web coincida con el de Supabase |
 | No llegan los recordatorios | Revisa el permiso de notificaciones y que el ahorro de batería no bloquee PawID |
 | El QR muestra "Ficha no encontrada" | Ejecuta el script `ficha_publica` en Supabase y revisa que la mascota esté guardada en la nube |
-| "Confirma tu cuenta con el enlace…" | El usuario aún no abre el correo de confirmación. Revisa también la carpeta de spam |
-| No llega el correo de confirmación o de contraseña | Configura el SMTP propio (sección 6.2); el SMTP incluido en Supabase solo envía al equipo |
+| No llega el código de recuperación | Revisa la carpeta de spam y que el SMTP propio esté configurado (sección 6.2) |
+| "El código no es válido o ya venció" | El código dura 1 hora y sirve una sola vez. Usa "Reenviar código" |
 | Una pantalla aparece vacía después de iniciar sesión | Revisa que el script `20261118_auth_rls.sql` se haya ejecutado completo |

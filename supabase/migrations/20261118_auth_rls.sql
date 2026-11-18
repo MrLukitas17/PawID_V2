@@ -70,9 +70,11 @@ begin
     from auth.users a
    where a.id = v_uid;
 
-  -- Solo se liga una cuenta antigua si Supabase verificó el correo.
+  -- Las cuentas de Google llegan con el correo verificado; las de correo y
+  -- contraseña quedan verificadas al crearse (Confirm email desactivado,
+  -- según el BPMN "Crear Cuenta" del Eva 2).
   if v_confirm is null then
-    raise exception 'Correo no confirmado';
+    raise exception 'Correo no verificado';
   end if;
 
   select u.id into v_id from public.usuarios u where u.auth_id = v_uid;
@@ -109,6 +111,24 @@ $$;
 
 revoke all on function public.vincular_usuario(text, text) from public;
 grant execute on function public.vincular_usuario(text, text) to authenticated;
+
+-- ¿Existe una cuenta con este correo? La usan el registro ("Correo ya en
+-- uso") y el BPMN "Cambiar Contraseña" ("correo no encontrado"). Solo
+-- responde verdadero o falso; no entrega ningún dato de la cuenta.
+create or replace function public.correo_registrado(p_email text)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from auth.users a where lower(a.email) = lower(trim(p_email))
+  );
+$$;
+
+revoke all on function public.correo_registrado(text) from public;
+grant execute on function public.correo_registrado(text) to anon, authenticated;
 
 -- ─── 3. Row Level Security ────────────────────────────────────────────────
 
