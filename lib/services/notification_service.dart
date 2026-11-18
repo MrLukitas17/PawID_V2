@@ -159,6 +159,41 @@ class NotificationService {
     return false;
   }
 
+  /// ¿Las notificaciones están permitidas en el teléfono? (sin pedirlas)
+  Future<bool> permisoConcedido() async {
+    await init();
+    if (!_initialized) return false;
+    try {
+      if (Platform.isAndroid) {
+        final impl = _plugin.resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin>();
+        return await impl?.areNotificationsEnabled() ?? false;
+      }
+      if (Platform.isIOS) {
+        final impl = _plugin.resolvePlatformSpecificImplementation<
+            IOSFlutterLocalNotificationsPlugin>();
+        final p = await impl?.checkPermissions();
+        return p?.isEnabled ?? false;
+      }
+    } catch (e) {
+      debugPrint('⚠️ No se pudo revisar el permiso de notificaciones: $e');
+    }
+    return false;
+  }
+
+  /// ¿Android permite avisos a la hora exacta? (en iOS siempre es exacto)
+  Future<bool> alarmasExactasPermitidas() async {
+    await init();
+    if (!_initialized || !Platform.isAndroid) return true;
+    try {
+      final impl = _plugin.resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin>();
+      return await impl?.canScheduleExactNotifications() ?? true;
+    } catch (_) {
+      return true;
+    }
+  }
+
   /// Pide el permiso solo la primera vez (por ejemplo, al guardar el primer
   /// evento), para no molestar al usuario cada vez.
   Future<void> ensurePermissionAsked() async {
