@@ -36,9 +36,11 @@ revoke all on function public.mi_usuario_id() from public;
 grant execute on function public.mi_usuario_id() to authenticated;
 
 -- Devuelve el perfil del usuario con sesión iniciada. Si no existe, lo crea.
--- Si existe una fila antigua con el mismo correo verificado y el mismo
--- proveedor, la liga a la cuenta nueva y se conservan sus mascotas,
--- historial y calendario.
+-- Un correo = una cuenta: si ya existe un perfil con el mismo correo
+-- (registrado con correo y contraseña o con Google), se liga a esa cuenta y
+-- se conservan sus mascotas, historial y calendario, sin duplicar al
+-- cliente (criterio de la historia "Inicio de sesión" del Jira). Solo se
+-- liga si Supabase verificó el correo (confirmación por correo o Google).
 create or replace function public.vincular_usuario(p_nombre text default '', p_foto text default '')
 returns json
 language plpgsql
@@ -81,8 +83,8 @@ begin
      where u.id = (
        select u2.id from public.usuarios u2
         where lower(u2.email) = v_email
-          and u2.proveedor = v_proveedor
           and u2.auth_id is null
+        order by u2.created_at
         limit 1)
     returning u.id into v_id;
   end if;
