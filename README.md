@@ -93,7 +93,8 @@ Ejecuta en *SQL Editor*, en este orden:
 | Script | Qué hace |
 |---|---|
 | `supabase/migrations/20261117_ficha_publica.sql` | Función `ficha_publica(uuid)`: entrega solo los datos públicos de la mascota a quien escanea el QR (sin correo ni historial médico) |
-| `supabase/migrations/20261118_auth_rls.sql` | Liga `usuarios` con Supabase Auth, crea `vincular_usuario` y `correo_registrado`, y activa RLS en todas las tablas y en el bucket de fotos |
+| `supabase/migrations/20261118_1_auth.sql` | Parte 1: liga `usuarios` con Supabase Auth (`auth_id`) y crea `vincular_usuario`, `mi_usuario_id` y `correo_registrado`. No cambia permisos |
+| `supabase/migrations/20261118_2_rls.sql` | Parte 2: activa RLS en las tablas de la app y en el bucket de fotos. Ejecutar cuando el sitio web ya use Supabase Auth |
 
 ### 6.2 Configuración de Supabase Auth
 
@@ -184,4 +185,4 @@ Ambos usan los secretos `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `GOOGLE_WEB_CLIENT_
 | El QR muestra "Ficha no encontrada" | Ejecuta el script `ficha_publica` en Supabase y revisa que la mascota esté guardada en la nube |
 | No llega el código de recuperación | Revisa la carpeta de spam y que el SMTP propio esté configurado (sección 6.2) |
 | "El código no es válido o ya venció" | El código dura 1 hora y sirve una sola vez. Usa "Reenviar código" |
-| Una pantalla aparece vacía después de iniciar sesión | Revisa que el script `20261118_auth_rls.sql` se haya ejecutado completo |
+| Una pantalla aparece vacía después de iniciar sesión | Revisa que los scripts `20261118_1_auth.sql` y `20261118_2_rls.sql` se hayan ejecutado completos |
