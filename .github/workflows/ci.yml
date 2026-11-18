@@ -1,0 +1,53 @@
+# Integración continua: revisa, prueba y compila el APK en cada push / PR.
+name: CI
+
+on:
+  push:
+    branches: [main, 'feature/**']
+  pull_request:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Dependencias
+        run: flutter pub get
+
+      - name: Análisis estático
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+
+      - name: Pruebas
+        run: flutter test
+
+      - name: Crear env.json desde los secretos del repositorio
+        run: |
+          cat > env.json <<JSON
+          {
+            "SUPABASE_URL": "${{ secrets.SUPABASE_URL }}",
+            "SUPABASE_ANON_KEY": "${{ secrets.SUPABASE_ANON_KEY }}",
+            "GOOGLE_WEB_CLIENT_ID": "${{ secrets.GOOGLE_WEB_CLIENT_ID }}",
+            "PUBLIC_SITE_URL": "${{ secrets.PUBLIC_SITE_URL }}"
+          }
+          JSON
+
+      - name: Compilar APK
+        run: flutter build apk --release --dart-define-from-file=env.json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PawID-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 14
