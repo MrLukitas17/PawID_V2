@@ -18,9 +18,11 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      # Misma versión de Flutter que usa el equipo en Android Studio.
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: 3.44.4
           cache: true
 
       - name: Dependencias

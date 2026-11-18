@@ -35,8 +35,8 @@ Proyecto de Título · Ingeniería en Informática · INACAP · Grupo G04 · 202
 
 | Herramienta | Versión |
 |---|---|
-| Flutter SDK (canal stable) | 3.44.0 o superior |
-| Dart SDK | 3.12.0 o superior (incluido en Flutter) |
+| Flutter SDK (canal stable) | 3.44.4 (versión usada por el equipo y el CI) |
+| Dart SDK | 3.12.2 (incluido en Flutter) |
 | Java JDK | 17 |
 | Android Studio + Android SDK | Última versión estable |
 | Xcode + CocoaPods (solo iOS) | iOS 13.0 como mínimo |
