@@ -171,7 +171,10 @@ class AuthService {
 
   /// Inicia sesión o registra al usuario desplegando las cuentas nativas
   /// de Google del dispositivo y verificándolas mediante los servidores de Google y Supabase.
-  static Future<GoogleAuthResult> loginWithGoogle() async {
+  /// [registro]: viene de la pantalla "Crear cuenta". Según el BPMN
+  /// "Crear Cuenta" (Eva 2), si ya existe una cuenta con ese correo se
+  /// informa y no se entra.
+  static Future<GoogleAuthResult> loginWithGoogle({bool registro = false}) async {
     if (kIsWeb) {
       try {
         await _startGoogleWeb();
@@ -218,6 +221,17 @@ class AuthService {
 
       if (res.session == null) {
         return (user: null, error: 'Supabase no inició la sesión.');
+      }
+
+      if (registro) {
+        final existe = await _client.rpc('tiene_perfil');
+        if (existe == true) {
+          await signOutGoogle();
+          return (
+            user: null,
+            error: 'Ya existe una cuenta con este correo. Inicia sesión.',
+          );
+        }
       }
 
       // Crea el perfil automáticamente (si es nuevo) o lo carga

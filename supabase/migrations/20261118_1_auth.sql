@@ -1,7 +1,7 @@
 -- PawID · Parte 1: autenticación con Supabase Auth
 --
 -- Agrega lo que necesita el login nuevo de la app. NO cambia permisos ni
--- afecta al sitio web: solo agrega la columna auth_id (vacía) y tres
+-- afecta al sitio web: solo agrega la columna auth_id (vacía) y cuatro
 -- funciones nuevas. Se puede ejecutar antes de adaptar el sitio web.
 --
 -- Cómo aplicarlo: Supabase → SQL Editor → pegar este archivo → Run.
@@ -121,3 +121,23 @@ $$;
 
 revoke all on function public.correo_registrado(text) from public;
 grant execute on function public.correo_registrado(text) to anon, authenticated;
+
+-- ¿El usuario con sesión iniciada ya tenía perfil? La usa "Crear cuenta con
+-- Google": según el BPMN "Crear Cuenta" (Eva 2), si la cuenta ya existe se
+-- informa al usuario en vez de entrar.
+create or replace function public.tiene_perfil()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.usuarios u
+     where u.auth_id = auth.uid()
+        or lower(u.email) = (select lower(a.email) from auth.users a where a.id = auth.uid())
+  );
+$$;
+
+revoke all on function public.tiene_perfil() from public;
+grant execute on function public.tiene_perfil() to authenticated;

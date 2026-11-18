@@ -95,7 +95,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
       _errorMessage = null;
     });
 
-    final result = await AuthService.loginWithGoogle();
+    final result = await AuthService.loginWithGoogle(registro: true);
 
     if (!mounted) return;
     setState(() => _isLoading = false);
