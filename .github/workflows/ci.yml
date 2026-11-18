@@ -52,6 +52,14 @@ jobs:
           }
           JSON
 
+      # El proyecto pide 8 GB para Gradle; en la máquina de GitHub (16 GB)
+      # eso puede agotar la memoria. ~/.gradle/gradle.properties tiene prioridad.
+      - name: Limitar memoria de Gradle en el CI
+        run: |
+          mkdir -p ~/.gradle
+          echo "org.gradle.jvmargs=-Xmx4G -XX:MaxMetaspaceSize=1G" >> ~/.gradle/gradle.properties
+          echo "kotlin.daemon.jvmargs=-Xmx2G" >> ~/.gradle/gradle.properties
+
       - name: Compilar APK
         run: flutter build apk --release --dart-define-from-file=env.json
 
