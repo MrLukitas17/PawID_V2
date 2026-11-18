@@ -74,6 +74,15 @@ class _AddEventoScreenState extends State<AddEventoScreen> {
     }
   }
 
+  /// "dd/MM/yyyy" + "HH:mm" -> DateTime (sin hora = fin del día).
+  DateTime? _fechaHora(String fechaDMY, String hora) {
+    final f = RegExp(r'^(\d{2})/(\d{2})/(\d{4})$').firstMatch(fechaDMY);
+    if (f == null) return null;
+    final h = RegExp(r'^(\d{1,2}):(\d{2})').firstMatch(hora);
+    return DateTime(int.parse(f[3]!), int.parse(f[2]!), int.parse(f[1]!),
+        h != null ? int.parse(h[1]!) : 23, h != null ? int.parse(h[2]!) : 59);
+  }
+
   String _parseFechaToYMD(String fechaDMY) {
     try {
       final parts = fechaDMY.split('/');
@@ -144,6 +153,22 @@ class _AddEventoScreenState extends State<AddEventoScreen> {
         const SnackBar(
           content: Text('Selecciona una mascota'),
           backgroundColor: Colors.orange,
+        ),
+      );
+      return;
+    }
+
+    // Jira "Recordatorio de cita veterinaria": no se permite guardar una
+    // fecha u hora que ya pasó (al crear, o al cambiar la fecha al editar).
+    final cuando = _fechaHora(_fechaController.text.trim(), _horaController.text.trim());
+    final cambioFecha = !_isEditing ||
+        widget.evento!.fecha != _parseFechaToYMD(_fechaController.text.trim()) ||
+        widget.evento!.hora != _horaController.text.trim();
+    if (cambioFecha && cuando != null && cuando.isBefore(DateTime.now())) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('La fecha u hora del recordatorio ya pasó. Elige una fecha futura.'),
+          backgroundColor: Colors.redAccent,
         ),
       );
       return;
