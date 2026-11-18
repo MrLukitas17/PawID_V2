@@ -1,13 +1,36 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'sitio_publico.dart';
 
+/// Configuración del backend.
+///
+/// Los valores NO están escritos en el código: se entregan al compilar con
+///   flutter run --dart-define-from-file=env.json
+/// El archivo env.json está en .gitignore; en el repositorio solo está
+/// env.example.json con los nombres de las variables.
 class SupabaseConfig {
-  static const String url = 'https://ujsokaxksqwqojvctvtx.supabase.co';
-  static const String anonKey =
-      'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVqc29rYXhrc3F3cW9qdmN0dnR4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODA5NDczMjYsImV4cCI6MjA5NjUyMzMyNn0.-Z2vF2M6KuBgv0xikU603xgJV2SegB3P0a8CNlTL9IM';
+  /// URL del proyecto Supabase (Project Settings → API).
+  static const String url = String.fromEnvironment('SUPABASE_URL');
 
-  // Client ID del cliente OAuth de tipo "Aplicación web" creado en Google Cloud Console.
+  /// Clave pública `anon` de Supabase. El acceso a los datos lo controlan
+  /// las políticas RLS y las funciones del backend.
+  static const String anonKey = String.fromEnvironment('SUPABASE_ANON_KEY');
+
+  /// Client ID del cliente OAuth de tipo "Aplicación web" de Google Cloud.
   static const String googleWebClientId =
-      '728621201938-6q9kl71h9c95g7q0vt28sedhcktd0vv7.apps.googleusercontent.com';
+      String.fromEnvironment('GOOGLE_WEB_CLIENT_ID');
+
+  static String get confirmUrl => SitioPublico.confirmUrl;
+  static String get resetUrl => SitioPublico.resetUrl;
+
+  /// Detiene la app con un mensaje claro si se compiló sin env.json.
+  static void verificar() {
+    if (url.isEmpty || anonKey.isEmpty) {
+      throw StateError(
+        'Faltan SUPABASE_URL o SUPABASE_ANON_KEY. Compila con '
+        '--dart-define-from-file=env.json (ver README).',
+      );
+    }
+  }
 
   static SupabaseClient get client => Supabase.instance.client;
 }

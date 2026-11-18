@@ -1,12 +1,10 @@
-import 'dart:convert';
-import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'supabase_config.dart';
 
-/// Resultado del acceso con Google de forma 100% nativa y directa.
+/// Resultado de un inicio de sesión: el perfil del usuario o un error.
 typedef GoogleAuthResult = ({
 Map<String, dynamic>? user,
 String? error,
@@ -15,66 +13,106 @@ String? error,
 class AuthService {
   static final _client = SupabaseConfig.client;
 
-  // ─── HASH DE CONTRASEÑA ──────────────────────────────────────────────────
+  // ─── CORREO Y CONTRASEÑA (SUPABASE AUTH) ────────────────────────────────
+  //
+  // Las contraseñas las guarda Supabase Auth (bcrypt). La app nunca ve ni
+  // guarda la contraseña ni su hash. La tabla `usuarios` solo guarda el
+  // perfil y queda ligada a la cuenta mediante la columna `auth_id`.
 
-  static String _hashPassword(String password) {
-    final bytes = utf8.encode(password);
-    return sha256.convert(bytes).toString();
-  }
-
-  // ─── CORREO Y CONTRASEÑA (MANUAL) ───────────────────────────────────────
-
-  /// Registra un nuevo usuario de forma manual (correo y contraseña)
+  /// Registra un usuario nuevo. Supabase envía un correo para confirmar la
+  /// cuenta antes del primer inicio de sesión.
   static Future<String?> register({
     required String nombre,
     required String email,
     required String password,
   }) async {
     try {
-      final existing = await _client
-          .from('usuarios')
-          .select('id')
-          .eq('email', email.toLowerCase().trim())
-          .eq('proveedor', 'email')
-          .maybeSingle();
-
-      if (existing != null) {
-        return 'Este email ya está registrado. Inicia sesión.';
-      }
-
-      await _client.from('usuarios').insert({
-        'nombre': nombre.trim(),
-        'email': email.toLowerCase().trim(),
-        'password': _hashPassword(password),
-        'telefono': '',
-        'foto_path': '',
-        'proveedor': 'email',
-      });
-
+      await _client.auth.signUp(
+        email: email.toLowerCase().trim(),
+        password: password,
+        data: {'nombre': nombre.trim()},
+        emailRedirectTo: SupabaseConfig.confirmUrl,
+      );
       return null;
+    } on AuthException catch (e) {
+      return _mensajeAuth(e);
     } catch (e) {
       return 'Error al registrar: $e';
     }
   }
 
-  /// Inicia sesión de forma manual
-  static Future<Map<String, dynamic>?> login({
+  /// Inicia sesión con correo y contraseña.
+  static Future<GoogleAuthResult> login({
     required String email,
     required String password,
   }) async {
     try {
-      final result = await _client
-          .from('usuarios')
-          .select('id, nombre, email, telefono, foto_path')
-          .eq('email', email.toLowerCase().trim())
-          .eq('password', _hashPassword(password))
-          .eq('proveedor', 'email')
-          .maybeSingle();
-
-      return result;
+      await _client.auth.signInWithPassword(
+        email: email.toLowerCase().trim(),
+        password: password,
+      );
+      return _vincularPerfil();
+    } on AuthException catch (e) {
+      return (user: null, error: _mensajeAuth(e));
     } catch (e) {
-      return null;
+      return (user: null, error: 'No se pudo iniciar sesión: $e');
     }
+  }
+
+  /// Envía al correo un enlace para crear una contraseña nueva. Por
+  /// seguridad, la respuesta es la misma exista o no la cuenta.
+  static Future<String?> sendPasswordReset(String email) async {
+    try {
+      await _client.auth.resetPasswordForEmail(
+        email.toLowerCase().trim(),
+        redirectTo: SupabaseConfig.resetUrl,
+      );
+      return null;
+    } on AuthException catch (e) {
+      return _mensajeAuth(e);
+    } catch (e) {
+      return 'No se pudo enviar el correo: $e';
+    }
+  }
+
+  /// Cambia la contraseña del usuario que tiene la sesión iniciada.
+  static Future<void> changePassword(String newPassword) async {
+    await _client.auth.updateUser(UserAttributes(password: newPassword));
+  }
+
+  static String _mensajeAuth(AuthException e) {
+    final m = e.message.toLowerCase();
+    if (m.contains('invalid login')) return 'Email o contraseña incorrectos.';
+    if (m.contains('not confirmed')) {
+      return 'Confirma tu cuenta con el enlace que enviamos a tu correo.';
+    }
+    if (m.contains('already registered')) {
+      return 'Este email ya está registrado. Inicia sesión.';
+    }
+    if (m.contains('password')) {
+      return 'La contraseña no cumple los requisitos de seguridad.';
+    }
+    if (m.contains('rate limit') || e.statusCode == '429') {
+      return 'Demasiados intentos. Espera unos minutos e intenta de nuevo.';
+    }
+    return e.message;
+  }
+
+  /// Busca (o crea) el perfil en `usuarios` del usuario con sesión iniciada.
+  /// La función `vincular_usuario` corre en Supabase y toma el correo desde
+  /// la sesión verificada, no desde la app.
+  static Future<GoogleAuthResult> _vincularPerfil({
+    String nombre = '',
+    String foto = '',
+  }) async {
+    final perfil = await _client.rpc('vincular_usuario', params: {
+      'p_nombre': nombre,
+      'p_foto': foto,
+    });
+    if (perfil == null) {
+      return (user: null, error: 'No se pudo cargar el perfil.');
+    }
+    return (user: Map<String, dynamic>.from(perfil as Map), error: null);
   }
 
   // ─── GOOGLE (AUTENTICACIÓN NATIVA RÁPIDA Y DIRECTA) ─────────────────────
@@ -129,11 +167,12 @@ class AuthService {
         accessToken: authorization.accessToken,
       );
 
-      final email = (res.user?.email ?? googleUser.email).toLowerCase().trim();
+      if (res.session == null) {
+        return (user: null, error: 'Supabase no inició la sesión.');
+      }
 
-      // Crea la cuenta automáticamente (si es nueva) o inicia sesión de inmediato
-      return _findOrCreateGoogleUser(
-        email: email,
+      // Crea el perfil automáticamente (si es nuevo) o lo carga
+      return _vincularPerfil(
         nombre: googleUser.displayName ?? '',
         foto: googleUser.photoUrl ?? '',
       );
@@ -161,13 +200,11 @@ class AuthService {
         );
       }
 
-      final u = session.user;
-      final meta = u.userMetadata ?? <String, dynamic>{};
-      final email = (u.email ?? '').toLowerCase().trim();
+      final meta = session.user.userMetadata ?? <String, dynamic>{};
       final nombre = (meta['full_name'] ?? meta['name'] ?? '').toString();
       final foto = (meta['avatar_url'] ?? meta['picture'] ?? '').toString();
 
-      return _findOrCreateGoogleUser(email: email, nombre: nombre, foto: foto);
+      return _vincularPerfil(nombre: nombre, foto: foto);
     } catch (e) {
       return (user: null, error: 'Error con Google: $e');
     }
@@ -227,48 +264,6 @@ class AuthService {
     }
   }
 
-  // ─── BASE DE DATOS Y USUARIOS ───────────────────────────────────────────
-
-  static Future<GoogleAuthResult> _findOrCreateGoogleUser({
-    required String email,
-    required String nombre,
-    required String foto,
-  }) async {
-    if (email.isEmpty) {
-      return (user: null, error: 'No se pudo obtener el correo de Google.');
-    }
-
-    final existing = await _client
-        .from('usuarios')
-        .select('id, nombre, email, telefono, foto_path')
-        .eq('email', email)
-        .eq('proveedor', 'google')
-        .maybeSingle();
-
-    if (existing != null) {
-      return (user: existing, error: null);
-    }
-
-    final nombreFinal =
-    nombre.trim().isNotEmpty ? nombre.trim() : email.split('@').first;
-
-    final created = await _client
-        .from('usuarios')
-        .insert({
-      'nombre': nombreFinal,
-      'email': email,
-      'password': '',
-      'telefono': '',
-      'foto_path': '',
-      'proveedor': 'google',
-      'foto_google': foto,
-    })
-        .select('id, nombre, email, telefono, foto_path')
-        .single();
-
-    return (user: created, error: null);
-  }
-
   static Future<void> signOutGoogle() async {
     if (!kIsWeb) {
       try {
@@ -282,20 +277,6 @@ class AuthService {
 
   // ─── PERFIL Y UTILIDADES ────────────────────────────────────────────────
 
-  static Future<bool> emailExists(String email) async {
-    try {
-      final result = await _client
-          .from('usuarios')
-          .select('id')
-          .eq('email', email.toLowerCase().trim())
-          .eq('proveedor', 'email')
-          .maybeSingle();
-      return result != null;
-    } catch (_) {
-      return false;
-    }
-  }
-
   static Future<Map<String, dynamic>?> loadProfile(String userId) async {
     try {
       final result = await _client
@@ -307,29 +288,6 @@ class AuthService {
     } catch (_) {
       return null;
     }
-  }
-
-  static Future<Map<String, dynamic>?> findUserByEmail(String email) async {
-    try {
-      final result = await _client
-          .from('usuarios')
-          .select('id, email')
-          .eq('email', email.toLowerCase().trim())
-          .eq('proveedor', 'email')
-          .maybeSingle();
-      return result;
-    } catch (_) {
-      return null;
-    }
-  }
-
-  static Future<void> changePassword({
-    required String userId,
-    required String newPassword,
-  }) async {
-    await _client.from('usuarios').update({
-      'password': _hashPassword(newPassword),
-    }).eq('id', userId);
   }
 
   static Future<void> updateProfile({
