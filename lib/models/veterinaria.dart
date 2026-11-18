@@ -1,5 +1,3 @@
-enum FuenteVeterinaria { supabase, osm }
-
 class Veterinaria {
   final String id;
   final String nombre;
@@ -8,9 +6,17 @@ class Veterinaria {
   final String direccion;
   final String telefono;
   final bool atiendeExoticos;
-  final FuenteVeterinaria fuente;
+  final bool verificada;
+  final String horario;
+  final String sitioWeb;
 
-  const Veterinaria({
+  /// true si las coordenadas se obtuvieron buscando la dirección (no manuales).
+  final bool ubicacionAprox;
+
+  /// Distancia en km al punto de referencia (se calcula en el servicio).
+  double? distanciaKm;
+
+  Veterinaria({
     required this.id,
     required this.nombre,
     required this.lat,
@@ -18,53 +24,54 @@ class Veterinaria {
     this.direccion = '',
     this.telefono = '',
     this.atiendeExoticos = false,
-    this.fuente = FuenteVeterinaria.supabase,
+    this.verificada = false,
+    this.horario = '',
+    this.sitioWeb = '',
+    this.ubicacionAprox = false,
+    this.distanciaKm,
   });
 
-  /// Construye una Veterinaria desde una fila de la tabla `veterinarias` en Supabase.
-  factory Veterinaria.fromSupabase(Map<String, dynamic> row) {
+  /// Fila de la tabla `veterinarias` de Supabase (todas se consideran verificadas).
+  factory Veterinaria.fromSupabase(Map<String, dynamic> m) {
+    double? num_(dynamic v) =>
+        v == null ? null : double.tryParse(v.toString());
     return Veterinaria(
-      id: 'sb_${row['id']}',
-      nombre: row['nombre'] ?? 'Veterinaria',
-      lat: (row['lat'] as num).toDouble(),
-      lng: (row['lng'] as num).toDouble(),
-      direccion: row['direccion'] ?? '',
-      telefono: row['telefono'] ?? '',
-      atiendeExoticos: row['atiende_exoticos'] ?? false,
-      fuente: FuenteVeterinaria.supabase,
+      id: 'sb_${m['id']}',
+      nombre: (m['nombre'] ?? 'Veterinaria').toString(),
+      lat: num_(m['latitud'] ?? m['lat']) ?? 0,
+      lng: num_(m['longitud'] ?? m['lng']) ?? 0,
+      direccion: (m['direccion'] ?? '').toString(),
+      telefono: (m['telefono'] ?? '').toString(),
+      atiendeExoticos: m['atiende_exoticos'] == true,
+      verificada: true,
+      horario: (m['horario'] ?? '').toString(),
+      sitioWeb: (m['sitio_web'] ?? '').toString(),
     );
   }
 
-  /// Construye una Veterinaria desde un elemento JSON devuelto por Overpass API (OSM).
-  /// Soporta tanto nodos (lat/lon directos) como ways (usa el "center" calculado).
-  factory Veterinaria.fromOverpass(Map<String, dynamic> element) {
-    final tags = (element['tags'] as Map<String, dynamic>?) ?? {};
+  /// Elemento devuelto por Overpass (node / way / relation con `center`).
+  static Veterinaria? fromOverpass(Map<String, dynamic> e) {
+    final tags = (e['tags'] as Map?)?.cast<String, dynamic>() ?? {};
+    final lat = (e['lat'] ?? e['center']?['lat']) as num?;
+    final lon = (e['lon'] ?? e['center']?['lon']) as num?;
+    if (lat == null || lon == null) return null;
 
-    double? lat;
-    double? lng;
-    if (element['type'] == 'node') {
-      lat = (element['lat'] as num?)?.toDouble();
-      lng = (element['lon'] as num?)?.toDouble();
-    } else {
-      final center = element['center'] as Map<String, dynamic>?;
-      lat = (center?['lat'] as num?)?.toDouble();
-      lng = (center?['lon'] as num?)?.toDouble();
-    }
-
-    final calle = tags['addr:street'];
-    final numero = tags['addr:housenumber'];
-    final direccion = calle != null ? '$calle ${numero ?? ''}'.trim() : '';
+    final calle = tags['addr:street'] ?? '';
+    final numeroCalle = tags['addr:housenumber'] ?? '';
+    final dir = ('$calle $numeroCalle').trim();
+    final texto = tags.values.join(' ').toLowerCase();
 
     return Veterinaria(
-      id: 'osm_${element['type']}_${element['id']}',
-      nombre: tags['name'] ?? 'Veterinaria',
-      lat: lat ?? 0,
-      lng: lng ?? 0,
-      direccion: direccion,
-      telefono: tags['phone'] ?? tags['contact:phone'] ?? '',
-      // OSM no provee este dato; queda en false salvo que la carguemos luego manualmente.
-      atiendeExoticos: false,
-      fuente: FuenteVeterinaria.osm,
+      id: 'osm_${e['type']}_${e['id']}',
+      nombre: (tags['name'] ?? 'Veterinaria').toString(),
+      lat: lat.toDouble(),
+      lng: lon.toDouble(),
+      direccion: dir,
+      telefono: (tags['phone'] ?? tags['contact:phone'] ?? '').toString(),
+      atiendeExoticos: RegExp(r'ex[oó]tic').hasMatch(texto),
+      verificada: false,
+      horario: (tags['opening_hours'] ?? '').toString(),
+      sitioWeb: (tags['website'] ?? tags['contact:website'] ?? '').toString(),
     );
   }
 }
