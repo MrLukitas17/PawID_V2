@@ -17,7 +17,7 @@ class QrDataService {
   );
 
   /// URL que se codifica en el QR, por ejemplo:
-  /// https://pawid-escanear.vercel.app/?id=3f2b…
+  /// https://pawid-qr.vercel.app/?id=3f2b…
   static String generateQrContent(Pet pet) =>
       '$_baseUrl?id=${Uri.encodeComponent(pet.id)}';
 

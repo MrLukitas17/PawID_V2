@@ -28,7 +28,7 @@ Proyecto de Título · Ingeniería en Informática · INACAP · Grupo G04 · 202
 | Control de acceso | Row Level Security (RLS): cada usuario solo accede a sus propios datos |
 | Mapas | OpenStreetMap (`flutter_map`) y Overpass API |
 | Notificaciones | `flutter_local_notifications` + `timezone` (zona America/Santiago) |
-| Sitio público | Páginas HTML estáticas en Vercel ([PawID_Escanear](https://github.com/MrLukitas17/PawID_Escanear)): Vista Pública de Emergencia, confirmación de cuenta y cambio de contraseña |
+| Sitio público | Páginas HTML estáticas en Vercel: https://pawid-qr.vercel.app (código en [PawID_Escanear](https://github.com/MrLukitas17/PawID_Escanear)): Vista Pública de Emergencia, confirmación de cuenta y cambio de contraseña |
 | CI/CD | GitHub Actions (análisis, pruebas, APK y keep-alive de Supabase) |
 
 ## 3. Requisitos previos
@@ -79,7 +79,7 @@ Las claves **no se guardan en el código**. Se entregan al compilar desde un arc
 | `SUPABASE_URL` | Supabase → Project Settings → API → Project URL |
 | `SUPABASE_ANON_KEY` | Supabase → Project Settings → API → clave `anon` (pública) |
 | `GOOGLE_WEB_CLIENT_ID` | Google Cloud Console → Credenciales → cliente OAuth "Aplicación web" |
-| `PUBLIC_SITE_URL` | Dirección del sitio público en Vercel, sin "/" al final (ej. `https://pawid-escanear.vercel.app`) |
+| `PUBLIC_SITE_URL` | Dirección del sitio público en Vercel, sin "/" al final (ej. `https://pawid-qr.vercel.app`) |
 
 ## 6. Backend (Supabase)
 

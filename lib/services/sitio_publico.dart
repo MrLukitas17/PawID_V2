@@ -6,7 +6,7 @@
 class SitioPublico {
   static const String _env = String.fromEnvironment('PUBLIC_SITE_URL');
   static const String _porDefecto =
-      'https://mrlukitas17.github.io/PawID_Escanear';
+      'https://pawid-qr.vercel.app';
 
   static String get url {
     final u = _env.trim().isEmpty ? _porDefecto : _env.trim();
