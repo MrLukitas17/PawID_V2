@@ -75,7 +75,9 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
     }
   }
 
-  /// Paso 2: Supabase valida el código de recuperación.
+  /// Paso 2: Supabase valida el código de recuperación. Si es inválido se
+  /// muestra el error y el proceso finaliza (vuelve al paso del correo),
+  /// como indica el BPMN "Cambiar Contraseña".
   Future<void> _verifyCode() async {
     if (!_codeFormKey.currentState!.validate()) return;
     FocusScope.of(context).unfocus();
@@ -88,6 +90,8 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       if (!mounted) return;
       if (error != null) {
         _error(error);
+        _codeController.clear();
+        setState(() => _paso = 0);
       } else {
         setState(() => _paso = 2);
       }
@@ -178,8 +182,6 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                     ),
                     const SizedBox(height: 32),
                     _loading ? const CircularProgressIndicator(color: AppColors.primary) : ElevatedButton(onPressed: _verifyCode, child: const Text('Validar código')),
-                    const SizedBox(height: 12),
-                    TextButton(onPressed: _loading ? null : _verifyEmail, child: const Text('Reenviar código')),
                   ],
                 ),
               ),

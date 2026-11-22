@@ -24,8 +24,8 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
 
   /// BPMN "Escaneo de QR" (Eva 2): la app lee el identificador del QR,
   /// Supabase busca la mascota (función `ficha_publica`, solo datos
-  /// públicos) y la app muestra la ficha. Si el identificador no es válido
-  /// se informa "Código QR no válido".
+  /// públicos) y la app muestra la ficha. Si el código no corresponde a una
+  /// mascota se informa el mensaje del caso de uso Escanear QR (flujo 3.B).
   Future<void> _onDetect(BarcodeCapture capture) async {
     if (_processing) return;
 
@@ -41,7 +41,7 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
         Uri.tryParse(contenido)?.queryParameters.containsKey('n') == true;
 
     if (id == null && !esAntiguo) {
-      _showError('Código QR no válido. Escanea el QR de una mascota PawID.');
+      _showError('El código QR no está asociado a ninguna mascota en el sistema');
       return;
     }
 
@@ -53,6 +53,7 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
       await _abrirEnNavegador(contenido);
     } else {
       Map<String, dynamic>? ficha;
+      var errorConexion = false;
       try {
         final filas = await SupabaseConfig.client
             .rpc('ficha_publica', params: {'p_id': id}) as List<dynamic>;
@@ -60,11 +61,12 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
           ficha = Map<String, dynamic>.from(filas.first as Map);
         }
       } catch (_) {
+        errorConexion = true;
         _showError('No se pudo consultar la ficha. Revisa tu conexión.');
       }
       if (!mounted) return;
       if (ficha == null) {
-        _showError('Código QR no válido: no corresponde a una mascota registrada.');
+        if (!errorConexion) _showError('El código QR no está asociado a ninguna mascota en el sistema');
       } else {
         await _mostrarFicha(ficha, contenido);
       }
