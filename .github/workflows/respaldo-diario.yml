@@ -1,0 +1,67 @@
+# Respaldo diario de la base de datos de Supabase (capítulo XII, punto 12.3,
+# y RNF-25). El plan gratuito de Supabase no incluye respaldos automáticos.
+#
+# Exporta roles, esquema y datos con la CLI de Supabase, los comprime en un
+# archivo 7z cifrado con contraseña (AES-256) y lo guarda como artefacto
+# descargable durante 90 días. Como el repositorio puede ser público y la
+# exportación contiene datos personales, el archivo SIEMPRE va cifrado.
+#
+# Secretos necesarios (Settings → Secrets and variables → Actions):
+#   SUPABASE_DB_URL    Cadena de conexión "Session pooler" de Supabase
+#   BACKUP_PASSWORD    Contraseña con que se cifra el respaldo
+name: Respaldo diario de la base de datos
+
+on:
+  schedule:
+    - cron: '0 6 * * *'   # 06:00 UTC = 03:00 en Chile (horario de verano)
+  workflow_dispatch:
+
+jobs:
+  respaldo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Verificar secretos
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          BACKUP_PASSWORD: ${{ secrets.BACKUP_PASSWORD }}
+        run: |
+          if [ -z "$SUPABASE_DB_URL" ] || [ -z "$BACKUP_PASSWORD" ]; then
+            echo "Faltan los secretos SUPABASE_DB_URL o BACKUP_PASSWORD."
+            exit 1
+          fi
+
+      - name: Instalar la CLI de Supabase
+        uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Exportar la base de datos
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          mkdir respaldo
+          supabase db dump --db-url "$SUPABASE_DB_URL" -f respaldo/roles.sql --role-only
+          supabase db dump --db-url "$SUPABASE_DB_URL" -f respaldo/schema.sql
+          supabase db dump --db-url "$SUPABASE_DB_URL" -f respaldo/data.sql --use-copy --data-only
+          ls -l respaldo
+          test -s respaldo/schema.sql
+          test -s respaldo/data.sql
+
+      - name: Cifrar el respaldo
+        env:
+          BACKUP_PASSWORD: ${{ secrets.BACKUP_PASSWORD }}
+        run: |
+          command -v 7z >/dev/null || sudo apt-get install -y p7zip-full
+          FECHA=$(TZ=America/Santiago date +%Y-%m-%d)
+          echo "FECHA=$FECHA" >> "$GITHUB_ENV"
+          7z a -t7z -mhe=on -p"$BACKUP_PASSWORD" "respaldo_pawid_$FECHA.7z" ./respaldo/*.sql
+          rm -rf respaldo
+
+      - name: Guardar el respaldo cifrado
+        uses: actions/upload-artifact@v4
+        with:
+          name: respaldo_pawid_${{ env.FECHA }}
+          path: respaldo_pawid_${{ env.FECHA }}.7z
+          retention-days: 90
+          if-no-files-found: error
