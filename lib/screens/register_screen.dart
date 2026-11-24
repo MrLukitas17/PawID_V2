@@ -34,7 +34,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
     final email = _emailController.text.trim();
     if (email.isEmpty) return;
     if (!RegExp(r'^[\w-.]+@([\w-]+\.)+[\w-]{2,4}$').hasMatch(email)) return;
-    final exists = await AuthService.emailExists(email);
+    final exists = await AuthService.emailRegistrado(email);
     if (mounted) {
       setState(() {
         _emailError = exists ? 'Este email ya está registrado.' : null;
@@ -95,7 +95,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
       _errorMessage = null;
     });
 
-    final result = await AuthService.loginWithGoogle();
+    final result = await AuthService.loginWithGoogle(registro: true);
 
     if (!mounted) return;
     setState(() => _isLoading = false);

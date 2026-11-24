@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart' show ValueNotifier, debugPrint;
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
@@ -158,6 +159,41 @@ class NotificationService {
     return false;
   }
 
+  /// ¿Las notificaciones están permitidas en el teléfono? (sin pedirlas)
+  Future<bool> permisoConcedido() async {
+    await init();
+    if (!_initialized) return false;
+    try {
+      if (Platform.isAndroid) {
+        final impl = _plugin.resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin>();
+        return await impl?.areNotificationsEnabled() ?? false;
+      }
+      if (Platform.isIOS) {
+        final impl = _plugin.resolvePlatformSpecificImplementation<
+            IOSFlutterLocalNotificationsPlugin>();
+        final p = await impl?.checkPermissions();
+        return p?.isEnabled ?? false;
+      }
+    } catch (e) {
+      debugPrint('⚠️ No se pudo revisar el permiso de notificaciones: $e');
+    }
+    return false;
+  }
+
+  /// ¿Android permite avisos a la hora exacta? (en iOS siempre es exacto)
+  Future<bool> alarmasExactasPermitidas() async {
+    await init();
+    if (!_initialized || !Platform.isAndroid) return true;
+    try {
+      final impl = _plugin.resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin>();
+      return await impl?.canScheduleExactNotifications() ?? true;
+    } catch (_) {
+      return true;
+    }
+  }
+
   /// Pide el permiso solo la primera vez (por ejemplo, al guardar el primer
   /// evento), para no molestar al usuario cada vez.
   Future<void> ensurePermissionAsked() async {
@@ -285,19 +321,40 @@ class NotificationService {
     }
   }
 
-  Future<void> _programar(_Aviso a) async {
-    await _plugin.zonedSchedule(
-      id: _notifId(a.evento.id, a.kind),
-      title: _titulo(a.kind, a.evento),
-      body: _cuerpo(a.kind, a.evento),
-      scheduledDate: a.when,
-      notificationDetails: _detalles(),
-      // Programación no exacta: no requiere el permiso especial de alarmas
-      // exactas. El aviso puede llegar con algunos minutos de diferencia.
-      androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-      payload: a.evento.id,
-    );
+  /// Programa una notificación a la hora exacta (permiso USE_EXACT_ALARM,
+  /// propio de apps de calendario/recordatorios). Si el sistema no permite
+  /// alarmas exactas, se programa como no exacta para no perder el aviso.
+  Future<void> _zonedExacto({
+    required int id,
+    required String title,
+    required String body,
+    required tz.TZDateTime when,
+    String? payload,
+  }) async {
+    Future<void> programar(AndroidScheduleMode modo) => _plugin.zonedSchedule(
+          id: id,
+          title: title,
+          body: body,
+          scheduledDate: when,
+          notificationDetails: _detalles(),
+          androidScheduleMode: modo,
+          payload: payload,
+        );
+    try {
+      await programar(AndroidScheduleMode.exactAllowWhileIdle);
+    } on PlatformException catch (e) {
+      debugPrint('⚠️ Alarmas exactas no permitidas (${e.code}); se usa modo no exacto.');
+      await programar(AndroidScheduleMode.inexactAllowWhileIdle);
+    }
   }
+
+  Future<void> _programar(_Aviso a) => _zonedExacto(
+        id: _notifId(a.evento.id, a.kind),
+        title: _titulo(a.kind, a.evento),
+        body: _cuerpo(a.kind, a.evento),
+        when: a.when,
+        payload: a.evento.id,
+      );
 
   /// Id numérico estable para cada (evento, tipo de aviso).
   int _notifId(String eventoId, ReminderKind kind) {
@@ -378,14 +435,11 @@ class NotificationService {
   Future<void> scheduleTestInOneMinute() async {
     await init();
     if (!_initialized) return;
-    await _plugin.zonedSchedule(
+    await _zonedExacto(
       id: _testId + 1,
       title: 'PawID 🐾',
       body: 'Prueba programada: llegó con la app cerrada.',
-      scheduledDate:
-      tz.TZDateTime.now(_chile).add(const Duration(minutes: 1)),
-      notificationDetails: _detalles(),
-      androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+      when: tz.TZDateTime.now(_chile).add(const Duration(minutes: 1)),
     );
   }
 }

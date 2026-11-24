@@ -52,7 +52,7 @@ class _LoginScreenState extends State<LoginScreen> {
       _errorMessage = null;
     });
 
-    final user = await AuthService.login(
+    final result = await AuthService.login(
       email: _emailController.text,
       password: _passwordController.text,
     );
@@ -60,12 +60,13 @@ class _LoginScreenState extends State<LoginScreen> {
     if (!mounted) return;
     setState(() => _isLoading = false);
 
-    if (user == null) {
-      setState(() => _errorMessage = 'Email o contraseña incorrectos.');
+    if (result.user == null) {
+      setState(() =>
+          _errorMessage = result.error ?? 'Email o contraseña incorrectos.');
       return;
     }
 
-    _goHome(user);
+    _goHome(result.user!);
   }
 
   Future<void> _handleGoogle() async {

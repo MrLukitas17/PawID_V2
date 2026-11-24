@@ -66,6 +66,10 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>PawID usa la cámara para escanear el código QR de una mascota y para tomar su foto de identificación</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>PawID necesita acceso a tus fotos para elegir la imagen de identificación de tu mascota</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
     <string>PawID necesita tu ubicación para mostrarte veterinarias cercanas</string>
 </dict>

@@ -1,6 +1,6 @@
 {
-    "name": "proyecto_1",
-    "short_name": "proyecto_1",
+    "name": "PawID",
+    "short_name": "PawID",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",

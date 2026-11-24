@@ -41,6 +41,25 @@ class _RecordatoriosSheetState extends State<_RecordatoriosSheet> {
   Future<void> _load() async {
     final p = await NotificationService.instance.loadPrefs();
     if (mounted) setState(() => _prefs = p);
+    await _revisarPermiso();
+  }
+
+  /// Muestra el estado real del permiso cada vez que se abre esta pantalla.
+  Future<void> _revisarPermiso() async {
+    final ok = await NotificationService.instance.permisoConcedido();
+    final exactas = await NotificationService.instance.alarmasExactasPermitidas();
+    if (!mounted) return;
+    setState(() {
+      if (!ok) {
+        _status = 'Las notificaciones están desactivadas. Presiona '
+            '"Permitir notificaciones".';
+      } else if (!exactas) {
+        _status = 'Notificaciones permitidas ✅\nAndroid no permite avisos a la '
+            'hora exacta: pueden llegar con algunos minutos de atraso.';
+      } else {
+        _status = 'Notificaciones permitidas ✅';
+      }
+    });
   }
 
   Future<void> _update(ReminderPrefs p) async {
@@ -63,10 +82,12 @@ class _RecordatoriosSheetState extends State<_RecordatoriosSheet> {
   Future<void> _askPermission() async {
     final ok = await NotificationService.instance.requestPermission();
     if (!mounted) return;
+    if (ok) {
+      await _revisarPermiso();
+      return;
+    }
     setState(() {
-      _status = ok
-          ? 'Notificaciones permitidas ✅'
-          : 'No se concedió el permiso. Actívalo en los ajustes del teléfono '
+      _status = 'No se concedió el permiso. Actívalo en los ajustes del teléfono '
           '(Aplicaciones → PawID → Notificaciones).';
     });
   }

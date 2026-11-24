@@ -8,6 +8,11 @@
     <!-- Reprogramar los recordatorios cuando se reinicia el teléfono -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <uses-permission android:name="android.permission.VIBRATE"/>
+    <!-- Recordatorios a la hora exacta (vacunas, citas, medicamentos).
+         USE_EXACT_ALARM: Android 13+ (apps de calendario/recordatorios).
+         SCHEDULE_EXACT_ALARM: Android 12 y 12L. -->
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM"/>
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32"/>
 
     <application
         android:label="PawID"
